@@ -9,6 +9,7 @@ import 'models/forecast_model.dart';
 import 'models/model_parsing.dart';
 import 'models/rainfall_observed_model.dart';
 import 'widgets/what_if_screen.dart';
+import 'widgets/scarcity_screen.dart';
 import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
 import 'services/conservation_advisor.dart';
@@ -1311,6 +1312,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
       );
 
   Widget get more => _card([
+        ScarcityLauncher(rows: _regionalRisks, demo: _repository.isDemoMode),
         WhatIfLauncher(
           rows: _regionalRisks,
           selectedId: _selectedDistrict?.districtId,
