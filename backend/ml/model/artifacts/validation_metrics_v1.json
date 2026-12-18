@@ -1,0 +1,159 @@
+{
+  "version": "v1",
+  "target": "groundwater_level_mean_m",
+  "total_genuine_rows": 360,
+  "date_range": "2021-01..2023-08",
+  "selected_features": [
+    "district",
+    "season",
+    "month",
+    "prev_reading_level_m",
+    "months_since_prev_reading"
+  ],
+  "excluded_features": [
+    "level_change_from_prev_m",
+    "district_mean_gw_level_m",
+    "district_mean_rainfall_mm",
+    "rainfall_anomaly_mm",
+    "rain_since_prev_reading_mm",
+    "rain_last3m_mm",
+    "rain_last12m_mm",
+    "groundwater_observations",
+    "groundwater_stations"
+  ],
+  "best_model": "RandomForestRegressor",
+  "evaluation": {
+    "DummyRegressor": {
+      "cv_mean_mae": 2.0759,
+      "cv_mean_rmse": 2.7901,
+      "cv_mean_r2": -0.758,
+      "holdout_2023": {
+        "train_rows": 271,
+        "test_rows": 89,
+        "mae": 2.2159,
+        "rmse": 3.29,
+        "r2": -0.3917
+      },
+      "folds": [
+        {
+          "fold": "fold_1_2022_h1",
+          "train_rows": 119,
+          "val_rows": 84,
+          "train_range": "2021-01..2021-11",
+          "val_range": "2022-01..2022-05",
+          "mae": 2.3636,
+          "rmse": 3.1619,
+          "r2": -0.8359
+        },
+        {
+          "fold": "fold_2_2022_h2",
+          "train_rows": 203,
+          "val_rows": 68,
+          "train_range": "2021-01..2022-05",
+          "val_range": "2022-08..2022-11",
+          "mae": 1.6483,
+          "rmse": 1.9183,
+          "r2": -1.0464
+        },
+        {
+          "fold": "fold_3_2023",
+          "train_rows": 271,
+          "val_rows": 89,
+          "train_range": "2021-01..2022-11",
+          "val_range": "2023-01..2023-08",
+          "mae": 2.2159,
+          "rmse": 3.29,
+          "r2": -0.3917
+        }
+      ]
+    },
+    "RandomForestRegressor": {
+      "cv_mean_mae": 1.6328,
+      "cv_mean_rmse": 2.278,
+      "cv_mean_r2": -0.2485,
+      "holdout_2023": {
+        "train_rows": 271,
+        "test_rows": 89,
+        "mae": 1.5306,
+        "rmse": 2.4552,
+        "r2": 0.225
+      },
+      "folds": [
+        {
+          "fold": "fold_1_2022_h1",
+          "train_rows": 119,
+          "val_rows": 84,
+          "train_range": "2021-01..2021-11",
+          "val_range": "2022-01..2022-05",
+          "mae": 1.9879,
+          "rmse": 2.6305,
+          "r2": -0.2706
+        },
+        {
+          "fold": "fold_2_2022_h2",
+          "train_rows": 203,
+          "val_rows": 68,
+          "train_range": "2021-01..2022-05",
+          "val_range": "2022-08..2022-11",
+          "mae": 1.3799,
+          "rmse": 1.7484,
+          "r2": -0.7
+        },
+        {
+          "fold": "fold_3_2023",
+          "train_rows": 271,
+          "val_rows": 89,
+          "train_range": "2021-01..2022-11",
+          "val_range": "2023-01..2023-08",
+          "mae": 1.5306,
+          "rmse": 2.4552,
+          "r2": 0.225
+        }
+      ]
+    },
+    "HistGradientBoostingRegressor": {
+      "cv_mean_mae": 1.7108,
+      "cv_mean_rmse": 2.3866,
+      "cv_mean_r2": -0.3827,
+      "holdout_2023": {
+        "train_rows": 271,
+        "test_rows": 89,
+        "mae": 1.4857,
+        "rmse": 2.4036,
+        "r2": 0.2572
+      },
+      "folds": [
+        {
+          "fold": "fold_1_2022_h1",
+          "train_rows": 119,
+          "val_rows": 84,
+          "train_range": "2021-01..2021-11",
+          "val_range": "2022-01..2022-05",
+          "mae": 2.2353,
+          "rmse": 2.9577,
+          "r2": -0.6064
+        },
+        {
+          "fold": "fold_2_2022_h2",
+          "train_rows": 203,
+          "val_rows": 68,
+          "train_range": "2021-01..2022-05",
+          "val_range": "2022-08..2022-11",
+          "mae": 1.4114,
+          "rmse": 1.7986,
+          "r2": -0.799
+        },
+        {
+          "fold": "fold_3_2023",
+          "train_rows": 271,
+          "val_rows": 89,
+          "train_range": "2021-01..2022-11",
+          "val_range": "2023-01..2023-08",
+          "mae": 1.4857,
+          "rmse": 2.4036,
+          "r2": 0.2572
+        }
+      ]
+    }
+  }
+}
