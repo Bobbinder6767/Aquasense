@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-import 'aquasense_dashboard.dart';
+import 'screens/splash_screen.dart';
 import 'services/supabase_service.dart';
 
 Future<void> main() async {
@@ -30,7 +30,7 @@ class AquaSenseApp extends StatelessWidget {
       title: 'AquaSense',
       debugShowCheckedModeBanner: false,
       home: startupError == null
-          ? const AquaSenseDashboard()
+          ? const AquaSenseSplashScreen()
           : _StartupErrorScreen(message: startupError!),
     );
   }

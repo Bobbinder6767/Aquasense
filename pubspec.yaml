@@ -51,6 +51,7 @@ dependencies:
   pdf: ^3.13.1
   printing: ^5.15.1
   url_launcher: ^6.3.3
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:
@@ -72,6 +73,7 @@ flutter:
 
   assets:
     - .env
+    - assets/videos/splash_animation.mp4
 
   # To add assets to your application, add an assets section, like this:
   # assets:
