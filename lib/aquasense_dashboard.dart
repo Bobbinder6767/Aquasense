@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'widgets/home_coverage.dart' as coverage;
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -743,6 +744,16 @@ class _DashboardState extends State<AquaSenseDashboard> {
         _text(hint, 12, color),
       ]);
 
+  String? _manualDistrictKey;
+
+  List<(String,double,int)> get _monthlySites {
+    if (_repository.isDemoMode) return const [];
+    return coverage.sensorMonths[_selectedDistrict?.name.trim()] ?? const [];
+  }
+
+  bool get _showMonthlySites => _monthlySites.isNotEmpty &&
+      _manualDistrictKey != _selectedDistrict?.districtId;
+
   Widget get metrics {
     final latestDepthRec = _latestDepthRecord;
     final prevDepthRec = _previousDepthRecord;
@@ -754,7 +765,10 @@ class _DashboardState extends State<AquaSenseDashboard> {
       final depth = latestDepthRec!.depthMBgl!;
       depthValue = '${depth.toStringAsFixed(2)} m';
       final quarter = latestDepthRec.quarterLabel();
-      if (prevDepthRec?.depthMBgl != null) {
+      if ((latestDepthRec.wellCount ?? 0) < 3 || (prevDepthRec != null && (prevDepthRec.wellCount ?? 0) < 3)) {
+        depthHint = '$quarter • Limited coverage';
+        depthColor = _orange;
+      } else if (prevDepthRec?.depthMBgl != null) {
         final delta = depth - prevDepthRec!.depthMBgl!;
         if (delta > 0.05) {
           depthHint = '$quarter • +${delta.toStringAsFixed(2)} m (declining)';
@@ -773,9 +787,15 @@ class _DashboardState extends State<AquaSenseDashboard> {
     }
 
     final rainRecord = _latestRainfallRecord;
+    final grid = _repository.isDemoMode || rainRecord?.reportedMm != null ? null : coverage.gridRain[_selectedDistrict?.districtId];
     String rainValue = _unavailableText;
     String rainHint = 'No rainfall observations';
     Color rainColor = _grey;
+    if (grid != null) {
+      rainValue = '${grid.last.toStringAsFixed(1)} mm';
+      rainHint = 'Q4 2025 • NASA POWER grid';
+      rainColor = _sea;
+    }
     if (rainRecord?.reportedMm != null) {
       rainValue = '${_formatNumber(rainRecord!.reportedMm!, decimals: 1)} mm';
       final quarter = rainRecord.quarterLabel();
@@ -810,25 +830,35 @@ class _DashboardState extends State<AquaSenseDashboard> {
     Color wellsColor = _grey;
     if (wellRecord?.wellCount != null) {
       wellsValue = '${wellRecord!.wellCount}';
-      wellsHint = 'Measured ${wellRecord.quarterLabel()}';
+      wellsHint = 'Manual survey • ${wellRecord.quarterLabel()}';
       wellsColor = _muted;
     }
 
+    final sensorMode = _showMonthlySites;
+    if (sensorMode) {
+      final latest = _monthlySites.last;
+      depthValue = '${latest.$2.toStringAsFixed(2)} m';
+      depthHint = '${latest.$1} 2026 • Provisional';
+      depthColor = _orange;
+      wellsValue = '${latest.$3}';
+      wellsHint = 'Sensors • ${latest.$1} 2026';
+      wellsColor = _sea;
+    }
     final items = [
       metric(
-        'Latest Groundwater Depth (m BGL)',
+        sensorMode ? 'Median sensor depth' : 'Latest Groundwater Depth (m BGL)',
         depthValue,
         depthHint,
         depthColor,
       ),
-      metric('Reported Rainfall (mm)', rainValue, rainHint, rainColor),
+      metric(grid == null ? 'Reported Rainfall (mm)' : 'Estimated rainfall', rainValue, rainHint, rainColor),
       metric(
         'Groundwater Extraction Stage (%)',
         stageValue,
         stageHint,
         stageColor,
       ),
-      metric('Monitoring Wells', wellsValue, wellsHint, wellsColor),
+      metric('Wells reporting', wellsValue, wellsHint, wellsColor),
     ];
 
     return LayoutBuilder(
@@ -936,6 +966,14 @@ class _DashboardState extends State<AquaSenseDashboard> {
           .toList();
       final validRain = allRain.where((r) => r.reportedMm != null).toList();
       final latestRain = _latestRainfallRecord;
+      final grid = _repository.isDemoMode ? null : coverage.gridRain[_selectedDistrict?.districtId];
+      if (validRain.isEmpty && grid != null) {
+        return _card([
+          _title('Estimated rainfall • 2025'),
+          _text('No station reports available here. NASA POWER estimates for the grid near the district pin, in mm.',13,_muted),
+          coverage.CoverageBars([for(int i=0;i<4;i++) ('Q${i+1}',grid[i],0)]),
+        ]);
+      }
       final hasPartial = validRain.any((r) => r.hasIncompleteCoverage);
 
       String? coverageSummary;
@@ -1071,22 +1109,45 @@ class _DashboardState extends State<AquaSenseDashboard> {
     final hasData = depthHistory.isNotEmpty || predictedPoints.isNotEmpty;
     final totalQuarters = depthHistory.length + predictedPoints.length;
     final hasGaps = _hasQuarterGaps(depthHistory);
-
+    final sparse = depthHistory.isNotEmpty && (depthHistory.length < 3 || depthHistory.any((h)=>(h.wellCount??0)<3));
+    final sensors = _monthlySites;
+    final count = sensors.length;
+    final sensorMode = _showMonthlySites;
+    final coverageColor = count == 12 ? _green : count >= 6
+        ? const Color(0xff896800) : count > 0 ? _orange : _grey;
     return _card([
       Row(
         children: [
           Expanded(child: _title(title)),
           _badge(
-            hasData ? '${totalQuarters}Q' : 'No Data',
-            color: hasData ? _sea : _grey,
+            sensorMode ? '$count/12' : hasData ? '${totalQuarters}Q' : 'No Data',
+            color: sensorMode ? coverageColor : hasData ? _sea : _grey,
           ),
         ],
       ),
+      if (!_repository.isDemoMode)
+        _text(count == 0 ? 'Historical records only • No qualifying sensor months in 2026'
+             : '2026 coverage • $count of 12 months', 14, coverageColor, FontWeight.w600),
+      if (count > 0)
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          ChoiceChip(label: const Text('2026 Sensor Data'), selected: sensorMode,
+            onSelected: (_) => setState(() { _manualDistrictKey = null; })),
+          ChoiceChip(label: const Text('Historical Data'), selected: !sensorMode,
+            onSelected: (_) => setState(() { _manualDistrictKey = _selectedDistrict?.districtId; })),
+        ]),
+      if (sensorMode) ...[
+        _text('Monthly median depth • metres below ground', 15, _ink, FontWeight.w600),
+        _text('Provisional sensor readings. Sensor sign is unverified. Well locations may change. Manual surveys use a separate network.',13,_orange),
+        coverage.CoverageBars(sensors),
+        _text('Only months with at least 3 sites and 10 reporting days per site appear. Missing months are omitted.',13,_muted),
+        if (sensors.last.$1 == 'Dec') _text('December includes records through 17 Dec only.',13,_muted),
+      ] else ...[
       _text(
         'Historical depth (m BGL) • Increasing depth means declining groundwater levels',
         13,
         _muted,
       ),
+      if(sparse) _text('Limited coverage. Dots show quarterly readings. The wells sampled can change, so differences may not reflect a district trend.',13,_orange),
       if (!hasData)
         _emptyChartBox('No groundwater depth or forecast records available.')
       else ...[
@@ -1105,12 +1166,13 @@ class _DashboardState extends State<AquaSenseDashboard> {
           spacing: 16,
           runSpacing: 4,
           children: [
-            if (depthHistory.isNotEmpty) _text('━ Historical (m BGL)', 12, _sea),
+            if (depthHistory.isNotEmpty) _text(sparse ? '● Manual readings (m BGL)' : '━ Historical (m BGL)', 12, _sea),
             if (hasGaps) _text('• Gaps = missing quarters', 12, _muted),
             if (predictedPoints.isNotEmpty) _text('┄ Forecast', 12, _muted),
           ],
         ),
       ],
+    ],
     ]);
   }
 
@@ -1575,7 +1637,8 @@ class _DashboardState extends State<AquaSenseDashboard> {
                 final depthRec = _latestDepthRecord;
                 final rainRec = _latestRainfallRecord;
                 final resource = _annualResource;
-                final depthText = depthRec?.depthMBgl != null
+                final currentSensor = _showMonthlySites ? _monthlySites.last : null;
+            final depthText = currentSensor != null ? '${currentSensor.$2.toStringAsFixed(2)} m (provisional median, ${currentSensor.$1} 2026)' : depthRec?.depthMBgl != null
                     ? '${depthRec!.depthMBgl!.toStringAsFixed(2)} m BGL (${depthRec.quarterLabel()})'
                     : _unavailableText;
                 final rainText = rainRec?.reportedMm != null
@@ -1584,7 +1647,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
                 final stageText = resource?.stageOfExtractionPct != null
                     ? '${resource!.stageOfExtractionPct!.toStringAsFixed(2)}% (${resource.displayCategory}, Ref. ${resource.referenceYear ?? 'N/A'})'
                     : _unavailableText;
-                final wellsText = _latestWellRecord?.wellCount != null
+                final wellsText = currentSensor != null ? '${currentSensor.$3} (sensors, ${currentSensor.$1} 2026)' : _latestWellRecord?.wellCount != null
                     ? '${_latestWellRecord!.wellCount} (${_latestWellRecord!.quarterLabel()})'
                     : _unavailableText;
                 final forecastText = _latestForecast != null
@@ -2496,7 +2559,7 @@ class _GroundwaterPlot extends CustomPainter {
       // Preserve gaps between missing historical measurements.
       if (!curr.isPredicted &&
           !prev.isPredicted &&
-          curr.quarterIdx - prev.quarterIdx > 1) {
+          (history.length < 3 || history.any((h)=>(h.wellCount??0)<3) || curr.quarterIdx - prev.quarterIdx > 1)) {
         continue;
       }
 
