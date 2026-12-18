@@ -46,6 +46,8 @@ app.add_middleware(
 )
 
 app.include_router(rainfall_router)
+from backend.outlook.router import router as outlook_router
+app.include_router(outlook_router)
 
 
 class PredictionRequest(BaseModel):
