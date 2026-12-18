@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class GroundwaterApiService {
-  static const String baseUrl = 'http://10.200.194.42:8000';
+  static const String baseUrl = String.fromEnvironment(
+  'GROUNDWATER_API_URL',
+);
   static const Duration _requestTimeout = Duration(seconds: 15);
 
   static Future<double> predict({
@@ -13,6 +15,12 @@ class GroundwaterApiService {
     required double previousLevel,
     required double monthsSincePrevious,
   }) async {
+    if (baseUrl.isEmpty) {
+  throw StateError(
+    'Groundwater API URL is not configured. '
+    'Run the app with --dart-define=GROUNDWATER_API_URL=YOUR_BACKEND_URL',
+  );
+}
     final response = await http
         .post(
           Uri.parse('$baseUrl/predict'),
