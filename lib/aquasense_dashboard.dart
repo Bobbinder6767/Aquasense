@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'models/district_model.dart';
 import 'models/forecast_model.dart';
 import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
+import 'services/groundwater_api_service.dart';
 
 const _ink = Color(0xff102a43),
     _sea = Color(0xff168aad),
@@ -129,6 +131,33 @@ class _DashboardState extends State<AquaSenseDashboard> {
 
   int _districtRequestSeq = 0;
 
+  final GlobalKey<FormState> _v1FormKey = GlobalKey<FormState>();
+  final TextEditingController _v1PrevLevelController = TextEditingController();
+  final TextEditingController _v1MonthsGapController = TextEditingController();
+  int _v1TargetMonth = DateTime.now().month;
+  bool _isV1Predicting = false;
+  double? _v1PredictedLevelMBgl;
+  String? _v1PredictionDistrict;
+  int? _v1PredictionMonth;
+  String? _v1PredictionSeason;
+  String? _v1PredictionError;
+  int _v1PredictSeq = 0;
+
+  static const List<String> _monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -139,6 +168,8 @@ class _DashboardState extends State<AquaSenseDashboard> {
   @override
   void dispose() {
     scroll.dispose();
+    _v1PrevLevelController.dispose();
+    _v1MonthsGapController.dispose();
     super.dispose();
   }
 
@@ -284,8 +315,109 @@ class _DashboardState extends State<AquaSenseDashboard> {
     }
     setState(() {
       _selectedDistrict = district;
+      _v1PredictSeq++;
+      _isV1Predicting = false;
+      _v1PredictedLevelMBgl = null;
+      _v1PredictionDistrict = null;
+      _v1PredictionMonth = null;
+      _v1PredictionSeason = null;
+      _v1PredictionError = null;
     });
     _loadDistrictDetails(district.districtId);
+  }
+
+  String _seasonForMonth(int month) {
+    switch (month) {
+      case 12:
+      case 1:
+      case 2:
+        return 'winter';
+      case 3:
+      case 4:
+      case 5:
+        return 'pre_monsoon';
+      case 6:
+      case 7:
+      case 8:
+      case 9:
+        return 'monsoon';
+      case 10:
+      case 11:
+        return 'post_monsoon';
+      default:
+        return 'winter';
+    }
+  }
+
+  String _formatV1PredictionError(Object error) {
+    if (error is TimeoutException) {
+      return 'Prediction request timed out. Please verify the backend is reachable and try again.';
+    }
+    final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    if (raw.isEmpty) {
+      return 'Unable to fetch groundwater prediction. Please try again.';
+    }
+    return raw;
+  }
+
+  Future<void> _submitV1Prediction() async {
+    if (_isV1Predicting) return;
+    FocusScope.of(context).unfocus();
+
+    final district = _selectedDistrict;
+    if (district == null || district.name.trim().isEmpty) {
+      setState(() {
+        _v1PredictedLevelMBgl = null;
+        _v1PredictionError = 'Please select a district before predicting.';
+      });
+      return;
+    }
+
+    if (!(_v1FormKey.currentState?.validate() ?? false)) {
+      return;
+    }
+
+    final previousLevel = double.parse(_v1PrevLevelController.text.trim());
+    final monthsSincePrevious =
+        double.parse(_v1MonthsGapController.text.trim());
+    final month = _v1TargetMonth;
+    final season = _seasonForMonth(month);
+    final reqSeq = ++_v1PredictSeq;
+
+    setState(() {
+      _isV1Predicting = true;
+      _v1PredictionError = null;
+      _v1PredictedLevelMBgl = null;
+      _v1PredictionDistrict = null;
+      _v1PredictionMonth = null;
+      _v1PredictionSeason = null;
+    });
+
+    try {
+      final predictedLevel = await GroundwaterApiService.predict(
+        district: district.name,
+        month: month,
+        season: season,
+        previousLevel: previousLevel,
+        monthsSincePrevious: monthsSincePrevious,
+      );
+
+      if (!mounted || reqSeq != _v1PredictSeq) return;
+      setState(() {
+        _isV1Predicting = false;
+        _v1PredictedLevelMBgl = predictedLevel;
+        _v1PredictionDistrict = district.displayLabel;
+        _v1PredictionMonth = month;
+        _v1PredictionSeason = season;
+      });
+    } catch (error) {
+      if (!mounted || reqSeq != _v1PredictSeq) return;
+      setState(() {
+        _isV1Predicting = false;
+        _v1PredictedLevelMBgl = null;
+        _v1PredictionError = _formatV1PredictionError(error);
+      });
+    }
   }
 
   void go(int i) {
@@ -1050,6 +1182,239 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ),
       ]);
 
+  Widget _buildV1PredictionCard() {
+    final derivedSeason = _seasonForMonth(_v1TargetMonth);
+    final districtLabel = _selectedDistrict?.displayLabel ?? 'No district selected';
+
+    InputDecoration inputDecoration({
+      required String label,
+      String? hint,
+      required IconData icon,
+    }) =>
+        InputDecoration(
+          labelText: label,
+          hintText: hint,
+          prefixIcon: Icon(icon, color: _sea),
+          filled: true,
+          fillColor: const Color(0xfff8fafc),
+          border: OutlineInputBorder(
+            borderSide: const BorderSide(color: _line),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderSide: const BorderSide(color: _line),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderSide: const BorderSide(color: _sea, width: 1.5),
+            borderRadius: BorderRadius.circular(10),
+          ),
+        );
+
+    return _card([
+      Row(
+        children: [
+          Expanded(child: _title('Groundwater Level Forecast')),
+          _badge('AI Model Estimate — V1', color: _sea),
+        ],
+      ),
+      _text(
+        'Enter the most recent observed groundwater depth and observation gap to estimate groundwater level (m bgl).',
+        13,
+        _muted,
+      ),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xfff8fafc),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: _line),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.location_city_outlined, size: 18, color: _sea),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _text('Selected district: $districtLabel', 13, _ink, FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+      Form(
+        key: _v1FormKey,
+        child: _stack([
+          DropdownButtonFormField<int>(
+            initialValue: _v1TargetMonth,
+            isExpanded: true,
+            decoration: inputDecoration(
+              label: 'Target month',
+              icon: Icons.calendar_month_outlined,
+            ),
+            items: [
+              for (int m = 1; m <= 12; m++)
+                DropdownMenuItem<int>(
+                  value: m,
+                  child: Text('${_monthNames[m - 1]} ($m)'),
+                ),
+            ],
+            onChanged: _isV1Predicting
+                ? null
+                : (month) {
+                    if (month != null) {
+                      setState(() => _v1TargetMonth = month);
+                    }
+                  },
+          ),
+          Row(
+            children: [
+              const Icon(Icons.wb_sunny_outlined, size: 16, color: _muted),
+              const SizedBox(width: 6),
+              _text('Derived season: $derivedSeason', 12, _muted, FontWeight.w600),
+            ],
+          ),
+          TextFormField(
+            controller: _v1PrevLevelController,
+            enabled: !_isV1Predicting,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: inputDecoration(
+              label: 'Previous groundwater reading (m bgl)',
+              hint: 'e.g. 7.65',
+              icon: Icons.water_outlined,
+            ),
+            validator: (value) {
+              final raw = (value ?? '').trim();
+              if (raw.isEmpty) {
+                return 'Enter the previous groundwater reading (m bgl).';
+              }
+              final parsed = double.tryParse(raw);
+              if (parsed == null || !parsed.isFinite) {
+                return 'Enter a valid numeric reading.';
+              }
+              if (parsed < 0) {
+                return 'Reading cannot be negative.';
+              }
+              return null;
+            },
+          ),
+          TextFormField(
+            controller: _v1MonthsGapController,
+            enabled: !_isV1Predicting,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: inputDecoration(
+              label: 'Months since previous reading',
+              hint: 'e.g. 2',
+              icon: Icons.schedule_outlined,
+            ),
+            validator: (value) {
+              final raw = (value ?? '').trim();
+              if (raw.isEmpty) {
+                return 'Enter months since previous reading.';
+              }
+              final parsed = double.tryParse(raw);
+              if (parsed == null || !parsed.isFinite) {
+                return 'Enter a valid number of months.';
+              }
+              if (parsed <= 0) {
+                return 'Months since previous reading must be greater than 0.';
+              }
+              return null;
+            },
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: _sea,
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: _isV1Predicting ? null : _submitV1Prediction,
+            icon: _isV1Predicting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.auto_graph_outlined),
+            label: Text(_isV1Predicting ? 'Predicting...' : 'Predict Groundwater Level'),
+          ),
+        ], 10),
+      ),
+      if (_v1PredictionError != null && !_isV1Predicting)
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _red.withAlpha(18),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: _red.withAlpha(80)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.error_outline, size: 18, color: _red),
+              const SizedBox(width: 8),
+              Expanded(child: _text(_v1PredictionError!, 13, _red)),
+            ],
+          ),
+        ),
+      if (_v1PredictedLevelMBgl != null &&
+          !_isV1Predicting &&
+          _v1PredictionError == null)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _light.withAlpha(90),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: _sea.withAlpha(90)),
+          ),
+          child: _stack([
+            Row(
+              children: [
+                const Icon(Icons.insights_outlined, size: 18, color: _sea),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _text(
+                    'AI Model Estimate — V1',
+                    13,
+                    _sea,
+                    FontWeight.bold,
+                  ),
+                ),
+                _badge('Model V1', color: _sea),
+              ],
+            ),
+            _text(
+              '${_v1PredictedLevelMBgl!.toStringAsFixed(2)} m bgl',
+              24,
+              _ink,
+              FontWeight.bold,
+            ),
+            _text(
+              'Predicted groundwater level in metres below ground level (m bgl)',
+              12,
+              _muted,
+            ),
+            _text(
+              'District: ${_v1PredictionDistrict ?? districtLabel}',
+              13,
+              _ink,
+              FontWeight.w600,
+            ),
+            _text(
+              'Model version: V1'
+              '${_v1PredictionMonth != null ? ' • ${_monthNames[_v1PredictionMonth! - 1]}' : ''}'
+              '${_v1PredictionSeason != null ? ' ($_v1PredictionSeason)' : ''}',
+              12,
+              _muted,
+            ),
+          ], 6),
+        ),
+    ]);
+  }
+
   Widget _projectedDepthCard() {
     final validForecasts = _forecastHistory
         .where((f) => f.targetQuarter != null && f.predictedDepthMBgl != null)
@@ -1140,6 +1505,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ],
         if (tab == 1) ...[chart(true), metrics, chart(false)],
         if (tab == 2) ...[
+          _buildV1PredictionCard(),
           risk,
           chart(false),
           insight,

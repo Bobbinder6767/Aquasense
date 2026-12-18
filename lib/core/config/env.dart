@@ -9,9 +9,13 @@ class EnvConfig {
 
   /// Centralized demonstration mode toggle.
   ///
-  /// Initially `true` because Supabase currently contains demonstration
-  /// records (`is_demo = true`). Never mix demo and real records.
-  static const bool isDemoMode = true;
+  /// Defaults to `false` so live non-demo records (`is_demo = false`) are
+  /// queried unless `IS_DEMO_MODE=true` is explicitly configured in `.env`.
+  /// Never mix demo and real records.
+  static bool get isDemoMode {
+    final raw = _readEnv('IS_DEMO_MODE').toLowerCase();
+    return raw == 'true' || raw == '1';
+  }
 
   /// Supabase project URL from `.env`.
   static String get supabaseUrl => _readEnv('SUPABASE_URL');

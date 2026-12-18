@@ -1,4 +1,5 @@
 import 'package:aquavision/aquasense_dashboard.dart';
+import 'package:aquavision/core/config/env.dart';
 import 'package:aquavision/models/district_model.dart';
 import 'package:aquavision/models/forecast_model.dart';
 import 'package:aquavision/models/water_history_model.dart';
@@ -120,6 +121,106 @@ class _FakeGroundwaterRepository extends GroundwaterRepository {
   }
 }
 
+class _LiveMaharashtraRepository extends GroundwaterRepository {
+  _LiveMaharashtraRepository() : super();
+
+  static const _gadchiroli = District(
+    districtId: 'mh-gadchiroli',
+    name: 'Gadchiroli',
+    state: 'Maharashtra',
+    latitude: 20.18,
+    longitude: 80.0,
+  );
+
+  static const _pune = District(
+    districtId: 'mh-pune',
+    name: 'Pune',
+    state: 'Maharashtra',
+    latitude: 18.52,
+    longitude: 73.85,
+  );
+
+  static List<WaterHistory> _buildNineNonDemoRecords({
+    required String districtId,
+    required double startDepth,
+    required double depthStep,
+    required double startRain,
+  }) {
+    final quarters = [
+      DateTime(2021, 1, 1),
+      DateTime(2021, 7, 1),
+      DateTime(2021, 10, 1),
+      DateTime(2022, 1, 1),
+      DateTime(2022, 4, 1),
+      DateTime(2022, 7, 1),
+      DateTime(2022, 10, 1),
+      DateTime(2023, 1, 1),
+      DateTime(2023, 4, 1),
+    ];
+    return [
+      for (int i = 0; i < quarters.length; i++)
+        WaterHistory.fromJson({
+          'district_id': districtId,
+          'quarter_start': quarters[i].toIso8601String().split('T').first,
+          'depth_m_bgl': startDepth + (i * depthStep),
+          'well_count': 20 + i,
+          'rainfall_mm': startRain + (i * 25),
+          'consumption_mld': null,
+          'source': 'CGWB',
+          'is_demo': false,
+        }),
+    ];
+  }
+
+  final List<WaterHistory> _allHistory = [
+    ..._buildNineNonDemoRecords(
+      districtId: 'mh-pune',
+      startDepth: 6.0,
+      depthStep: 0.25,
+      startRain: 100,
+    ),
+    ..._buildNineNonDemoRecords(
+      districtId: 'mh-gadchiroli',
+      startDepth: 3.2,
+      depthStep: 0.2,
+      startRain: 250,
+    ),
+  ];
+
+  @override
+  Future<List<District>> getDistricts() async => const [_gadchiroli, _pune];
+
+  @override
+  Future<List<WaterHistory>> getWaterHistory(String districtId) async {
+    return _allHistory
+        .where((h) => h.districtId == districtId && h.isDemo == isDemoMode)
+        .toList();
+  }
+
+  @override
+  Future<Forecast?> getLatestForecast(String districtId) async => null;
+
+  @override
+  Future<List<Forecast>> getForecastHistory(String districtId) async =>
+      const [];
+
+  @override
+  Future<List<RegionalRisk>> getRegionalRisks() async {
+    final puneHist = await getWaterHistory('mh-pune');
+    final gadHist = await getWaterHistory('mh-gadchiroli');
+    return [
+      RegionalRisk(
+        district: _gadchiroli,
+        latestHistory: gadHist.isNotEmpty ? gadHist.last : null,
+      ),
+      RegionalRisk(
+        district: _pune,
+        latestHistory: puneHist.isNotEmpty ? puneHist.last : null,
+      ),
+    ];
+  }
+}
+
 void main() {
   test('Models safely parse nullable fields and numeric types', () {
     final district = District.fromJson({
@@ -211,5 +312,50 @@ void main() {
 
     expect(find.text('Failed to Load Data'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Live mode loads non-demo metrics for both Gadchiroli and Pune with null consumption',
+      (WidgetTester tester) async {
+    expect(EnvConfig.isDemoMode, isFalse);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AquaSenseDashboard(
+          repository: _LiveMaharashtraRepository(),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    // Live Data badge should be shown, and Gadchiroli (first alphabetically) loads non-demo metrics.
+    expect(find.text('Live Data'), findsOneWidget);
+    expect(find.text('4.8 m'), findsOneWidget);
+    expect(find.text('450 mm'), findsOneWidget);
+    expect(find.text('Annual depth increase'), findsOneWidget);
+    // Only Water Consumption lacks data when consumption_mld is null.
+    expect(find.text('No consumption records'), findsOneWidget);
+
+    // Switch to Pune (mh-pune) and verify its 9 non-demo metrics also load cleanly.
+    await tester.tap(find.byType(DropdownButtonFormField<District>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pune, Maharashtra').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('8.0 m'), findsOneWidget);
+    expect(find.text('300 mm'), findsOneWidget);
+    expect(find.text('Annual depth increase'), findsOneWidget);
+    expect(find.text('No consumption records'), findsOneWidget);
+
+    // Switch back to Gadchiroli (mh-gadchiroli) and verify metrics update accurately.
+    await tester.tap(find.byType(DropdownButtonFormField<District>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gadchiroli, Maharashtra').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('4.8 m'), findsOneWidget);
+    expect(find.text('450 mm'), findsOneWidget);
+    expect(find.text('Annual depth increase'), findsOneWidget);
   });
 }
