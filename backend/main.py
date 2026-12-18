@@ -1,19 +1,25 @@
-
 from contextlib import asynccontextmanager
 
-import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from backend.ml.model.config import SELECTED_FEATURES
-from backend.ml.model.predict_v1 import load_v1_artifacts
+from backend.ml.model.predict_v1 import (
+    load_v1_artifacts,
+    load_v1_calibration,
+    predict_groundwater_level_with_interval,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Load model artifacts once when the API starts.
+    # Load model artifacts once when the API starts; keep point prediction
+    # available even if the optional calibration artifact is missing.
     app.state.preprocessor, app.state.model = load_v1_artifacts()
+    try:
+        app.state.calibration = load_v1_calibration()
+    except FileNotFoundError:
+        app.state.calibration = None
     yield
 
 
@@ -46,6 +52,11 @@ class PredictionRequest(BaseModel):
 class PredictionResponse(BaseModel):
     district: str
     predicted_groundwater_level_m_bgl: float
+    predicted_groundwater_level_lower_m_bgl: float | None = None
+    predicted_groundwater_level_upper_m_bgl: float | None = None
+    prediction_interval_level: float | None = None
+    prediction_interval_method: str | None = None
+    prediction_interval_disclaimer: str | None = None
     unit: str = "metres below ground level"
     model_version: str = "V1"
     prediction_type: str = "model_estimate"
@@ -64,21 +75,30 @@ def health():
     return {
         "status": "healthy",
         "model_loaded": hasattr(app.state, "model"),
+        "calibration_loaded": getattr(app.state, "calibration", None) is not None,
     }
 
 
 @app.post("/predict", response_model=PredictionResponse)
 def predict(request: PredictionRequest):
     try:
-        record = pd.DataFrame([request.model_dump()])
-        record = record[SELECTED_FEATURES]
-
-        transformed = app.state.preprocessor.transform(record)
-        prediction = app.state.model.predict(transformed)[0]
+        calibration = getattr(app.state, "calibration", None)
+        result = predict_groundwater_level_with_interval(
+            [request.model_dump()],
+            preprocessor=app.state.preprocessor,
+            model=app.state.model,
+            calibration=calibration,
+            require_calibration=False,
+        )[0]
 
         return PredictionResponse(
             district=request.district,
-            predicted_groundwater_level_m_bgl=round(float(prediction), 4),
+            predicted_groundwater_level_m_bgl=result["predicted_groundwater_level_m_bgl"],
+            predicted_groundwater_level_lower_m_bgl=result["predicted_groundwater_level_lower_m_bgl"],
+            predicted_groundwater_level_upper_m_bgl=result["predicted_groundwater_level_upper_m_bgl"],
+            prediction_interval_level=result["prediction_interval_level"],
+            prediction_interval_method=result["prediction_interval_method"],
+            prediction_interval_disclaimer=result["prediction_interval_disclaimer"],
         )
 
     except Exception as error:

@@ -1,0 +1,65 @@
+{
+  "version": "v1",
+  "model": "RandomForestRegressor",
+  "target": "groundwater_level_mean_m",
+  "unit": "m_bgl",
+  "method": "chronological_expanding_window_oos_conformal",
+  "nominal_coverage": 0.9,
+  "alpha": 0.1,
+  "residual_definition": "abs(y_true - y_pred)",
+  "quantile_formula": "sorted_abs_residuals[ceil((n + 1) * (1 - alpha)) - 1]",
+  "calibration_sample_count": 241,
+  "conformal_rank": 218,
+  "half_width_m": 3.5326,
+  "half_width_m_exact": 3.5326101126503016,
+  "lower_bound_clamp_m": 0.0,
+  "oos_empirical_coverage": 0.9046,
+  "temporal_transfer_2022_to_2023": {
+    "calibration_folds": [
+      "fold_1_2022_h1",
+      "fold_2_2022_h2"
+    ],
+    "calibration_rows": 152,
+    "half_width_m": 3.7907,
+    "evaluation_fold": "fold_3_2023",
+    "evaluation_rows": 89,
+    "empirical_coverage": 0.9326
+  },
+  "folds": [
+    {
+      "fold": "fold_1_2022_h1",
+      "train_rows": 119,
+      "calibration_rows": 84,
+      "train_range": "2021-01..2021-11",
+      "calibration_range": "2022-01..2022-05",
+      "fold_q90_m": 4.3287,
+      "fold_conformal_rank": 77,
+      "mean_signed_residual_m": 1.0988,
+      "coverage_with_global_q90": 0.8333
+    },
+    {
+      "fold": "fold_2_2022_h2",
+      "train_rows": 203,
+      "calibration_rows": 68,
+      "train_range": "2021-01..2022-05",
+      "calibration_range": "2022-08..2022-11",
+      "fold_q90_m": 3.0761,
+      "fold_conformal_rank": 63,
+      "mean_signed_residual_m": -0.6563,
+      "coverage_with_global_q90": 0.9559
+    },
+    {
+      "fold": "fold_3_2023",
+      "train_rows": 271,
+      "calibration_rows": 89,
+      "train_range": "2021-01..2022-11",
+      "calibration_range": "2023-01..2023-08",
+      "fold_q90_m": 2.9113,
+      "fold_conformal_rank": 81,
+      "mean_signed_residual_m": 0.0439,
+      "coverage_with_global_q90": 0.9326
+    }
+  ],
+  "limitations": "Empirical 90% prediction interval calibrated from historical out-of-sample chronological residuals (2021-01 to 2023-08). It assumes future forecast errors remain comparable to past residuals and is not a guarantee of 90% coverage under changing groundwater, extraction, or climate conditions.",
+  "source_policy": "Genuine rows only (groundwater_imputed == False); 360 total rows, 241 OOS calibration rows."
+}

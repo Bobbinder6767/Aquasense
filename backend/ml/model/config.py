@@ -38,3 +38,5 @@ PREPROCESSOR_ARTIFACT_PATH = ARTIFACTS_DIR / "groundwater_level_v1_preprocessor.
 PIPELINE_ARTIFACT_PATH = ARTIFACTS_DIR / "groundwater_level_v1_pipeline.joblib"
 REPORT_MD_PATH = ARTIFACTS_DIR / "validation_report_v1.md"
 METRICS_JSON_PATH = ARTIFACTS_DIR / "validation_metrics_v1.json"
+CALIBRATION_ARTIFACT_PATH = ARTIFACTS_DIR / "groundwater_level_v1_calibration.json"
+CALIBRATION_REPORT_MD_PATH = ARTIFACTS_DIR / "calibration_report_v1.md"
