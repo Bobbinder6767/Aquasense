@@ -63,3 +63,5 @@ venv/
 *.keystore
 key.properties
 service-account.json
+# Local AI coding agent configuration
+.kilo/

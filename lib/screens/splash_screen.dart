@@ -6,7 +6,9 @@ import 'package:video_player/video_player.dart';
 import '../aquasense_dashboard.dart';
 
 class AquaSenseSplashScreen extends StatefulWidget {
-  const AquaSenseSplashScreen({super.key});
+  const AquaSenseSplashScreen({super.key, this.onComplete});
+
+  final VoidCallback? onComplete;
 
   @override
   State<AquaSenseSplashScreen> createState() =>
@@ -83,6 +85,11 @@ class _AquaSenseSplashScreenState
 
     _navigated = true;
     _fallbackTimer?.cancel();
+
+    if (widget.onComplete != null) {
+      widget.onComplete!();
+      return;
+    }
 
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(

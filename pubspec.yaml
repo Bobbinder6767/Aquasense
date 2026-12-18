@@ -52,7 +52,7 @@ dependencies:
   printing: ^5.15.1
   url_launcher: ^6.3.3
   video_player: ^2.14.1
-
+  google_sign_in: ^7.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

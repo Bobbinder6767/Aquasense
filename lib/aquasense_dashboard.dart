@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'models/annual_resource_model.dart';
 import 'models/district_model.dart';
@@ -12,6 +13,9 @@ import 'widgets/what_if_screen.dart';
 import 'widgets/scarcity_screen.dart';
 import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
+import 'screens/create_account_screen.dart';
+import 'screens/sign_in_screen.dart';
+import 'services/auth_service.dart';
 import 'services/conservation_advisor.dart';
 import 'services/groundwater_api_service.dart';
 import 'widgets/rainfall_outlook.dart';
@@ -109,6 +113,7 @@ class AquaSenseDashboard extends StatefulWidget {
     super.key,
     this.onMap,
     this.repository,
+    this.authService,
   });
 
   /// Optional callback to open an external GIS page with the selected district name.
@@ -117,12 +122,18 @@ class AquaSenseDashboard extends StatefulWidget {
   /// Optional repository override for testing.
   final GroundwaterRepository? repository;
 
+  /// Optional auth service override for testing.
+  final AuthService? authService;
+
   @override
   State<AquaSenseDashboard> createState() => _DashboardState();
 }
 
 class _DashboardState extends State<AquaSenseDashboard> {
   late GroundwaterRepository _repository;
+  late AuthService _authService;
+  StreamSubscription<AuthState>? _authSubscription;
+  User? _currentUser;
   final ScrollController scroll = ScrollController();
 
   int tab = 0;
@@ -177,11 +188,26 @@ class _DashboardState extends State<AquaSenseDashboard> {
   void initState() {
     super.initState();
     _repository = widget.repository ?? GroundwaterRepository();
+    _authService = widget.authService ?? AuthService();
+    _currentUser = _authService.currentUser;
+    _authSubscription = _authService.onAuthStateChange.listen(
+      (authState) {
+        if (!mounted) return;
+        setState(() {
+          _currentUser = authState.event == AuthChangeEvent.signedOut
+              ? null
+              : (authState.session?.user ?? _authService.currentUser);
+        });
+      },
+      // Deep-link/callback failures are surfaced by the root AquaSenseApp.
+      onError: (Object error, StackTrace stackTrace) {},
+    );
     _loadInitialData();
   }
 
   @override
   void dispose() {
+    _authSubscription?.cancel();
     scroll.dispose();
     _v1PrevLevelController.dispose();
     _v1MonthsGapController.dispose();
@@ -489,7 +515,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
   }
 
   void go(int i) {
-    if (i == 3 && widget.onMap != null && _selectedDistrict != null) {
+    if (i == 2 && widget.onMap != null && _selectedDistrict != null) {
       widget.onMap!(_selectedDistrict!.name);
       return;
     }
@@ -1219,10 +1245,10 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ],
       ),
       _text(summary, 14, _muted),
-      if (tab != 2)
+      if (tab != 1)
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: _ink),
-          onPressed: () => go(2),
+          onPressed: () => go(1),
           icon: const Icon(Icons.arrow_forward),
           label: const Text('Open Predictions'),
         ),
@@ -1252,7 +1278,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
               _text('Rule-based recommendations', 12, _muted),
             ], 2),
           ),
-          TextButton(onPressed: () => go(3), child: const Text('Map')),
+          TextButton(onPressed: () => go(2), child: const Text('Map')),
         ],
       ),
       if (recs.isEmpty)
@@ -1270,13 +1296,159 @@ class _DashboardState extends State<AquaSenseDashboard> {
     ]);
   }
 
+  String get _userDisplayName {
+    final user = _currentUser;
+    if (user == null) return 'Guest User';
+    final fullName = (user.userMetadata?['full_name'] ??
+            user.userMetadata?['name'] ??
+            '')
+        .toString()
+        .trim();
+    if (fullName.isNotEmpty) return fullName;
+    final email = (user.email ?? '').trim();
+    return email.isNotEmpty ? email : 'AquaSense User';
+  }
+
+  String get _userInitials {
+    if (_currentUser == null) return 'GU';
+    final parts = _userDisplayName
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    }
+    final clean = _userDisplayName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+    if (clean.length >= 2) {
+      return clean.substring(0, 2).toUpperCase();
+    }
+    return clean.isNotEmpty ? clean[0].toUpperCase() : 'AS';
+  }
+
+  String get _userSubtitle {
+    final user = _currentUser;
+    if (user == null) {
+      return '$_modeLabel • ${_selectedDistrict?.displayLabel ?? _unavailableText}';
+    }
+    final email = (user.email ?? '').trim();
+    return email.isNotEmpty ? '$email • $_modeLabel' : 'Signed in • $_modeLabel';
+  }
+
   Widget get profile => ListTile(
-        leading: const CircleAvatar(child: Text('GU')),
-        title: const Text('Guest User'),
-        subtitle: Text(
-          '$_modeLabel • ${_selectedDistrict?.displayLabel ?? _unavailableText}',
-        ),
+        leading: CircleAvatar(child: Text(_userInitials)),
+        title: Text(_userDisplayName),
+        subtitle: Text(_userSubtitle),
+        onTap: () => details('Profile', _profileSheetContent),
       );
+
+  Widget get _profileSheetContent {
+    bool isSigningOut = false;
+    String? authError;
+
+    return StatefulBuilder(
+      builder: (innerCtx, setInnerState) {
+        final user = _currentUser;
+        return _stack([
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: CircleAvatar(child: Text(_userInitials)),
+            title: Text(_userDisplayName),
+            subtitle: Text(_userSubtitle),
+            trailing:
+                user != null ? _badge('Signed In', color: _green) : null,
+          ),
+          if (authError != null) _text(authError!, 12.5, _red),
+          if (user == null)
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: _ink),
+                    onPressed: () {
+                      Navigator.pop(innerCtx);
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SignInScreen(
+                            authService: _authService,
+                            repository: _repository,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Sign In'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      Navigator.pop(innerCtx);
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CreateAccountScreen(
+                            authService: _authService,
+                            repository: _repository,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Create Account'),
+                  ),
+                ),
+              ],
+            )
+          else
+            OutlinedButton.icon(
+              key: const Key('profile_logout_button'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _red,
+                side: BorderSide(color: _red.withAlpha(110)),
+              ),
+              onPressed: isSigningOut
+                  ? null
+                  : () async {
+                      setInnerState(() {
+                        isSigningOut = true;
+                        authError = null;
+                      });
+                      try {
+                        await _authService.signOut();
+                        if (mounted) {
+                          setState(() => _currentUser = null);
+                        }
+                        if (innerCtx.mounted) {
+                          Navigator.pop(innerCtx);
+                        }
+                      } on AuthActionException catch (error) {
+                        if (innerCtx.mounted) {
+                          setInnerState(() {
+                            isSigningOut = false;
+                            authError = error.message;
+                          });
+                        }
+                      } catch (_) {
+                        if (innerCtx.mounted) {
+                          setInnerState(() {
+                            isSigningOut = false;
+                            authError =
+                                'Unable to sign out right now. Please try again.';
+                          });
+                        }
+                      }
+                    },
+              icon: isSigningOut
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.logout, size: 18),
+              label: Text(isSigningOut ? 'Logging Out...' : 'Log Out'),
+            ),
+        ], 12);
+      },
+    );
+  }
 
   Widget get _settingsSheetContent => StatefulBuilder(
         builder: (ctx, setSheetState) {
@@ -1319,9 +1491,9 @@ class _DashboardState extends State<AquaSenseDashboard> {
           demo: _repository.isDemoMode,
         ),
         for (final m in [
-          (Icons.water_drop_outlined, 'Rainfall Analysis', 1),
-          (Icons.water, 'Groundwater Monitoring', 1),
-          (Icons.warning_amber, 'Regional Groundwater Assessment', 3),
+          (Icons.water_drop_outlined, 'Rainfall Analysis', 0),
+          (Icons.water, 'Groundwater Monitoring', 0),
+          (Icons.warning_amber, 'Regional Groundwater Assessment', 2),
           (Icons.eco_outlined, 'Conservation Recommendations', 5),
           (Icons.analytics_outlined, 'Reports & Analytics', 6),
           (Icons.settings_outlined, 'Settings', 7),
@@ -1332,7 +1504,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
             title: Text(m.$2),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
-              if (m.$3 < 5) {
+              if (m.$3 < 4) {
                 go(m.$3);
                 return;
               }
@@ -1838,13 +2010,13 @@ class _DashboardState extends State<AquaSenseDashboard> {
       return [_emptyStateCard()];
     }
 
-    if (tab == 4) {
+    if (tab == 3) {
       return [more];
     }
 
     return [
       region,
-      if (tab == 2) _buildPredictionSubTabBar(),
+      if (tab == 1) _buildPredictionSubTabBar(),
       if (_isDistrictLoading)
         const LinearProgressIndicator(
           minHeight: 3,
@@ -1869,8 +2041,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
           regional,
           actions,
         ],
-        if (tab == 1) ...[chart(true), metrics, chart(false)],
-        if (tab == 2 && _predictionSubTab == 0) ...[
+        if (tab == 1 && _predictionSubTab == 0) ...[
           _buildV1PredictionCard(),
           risk,
           _projectedDepthCard(),
@@ -1878,7 +2049,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
           chart(false),
           actions,
         ],
-        if (tab == 2 && _predictionSubTab == 1 && _selectedDistrict != null)
+        if (tab == 1 && _predictionSubTab == 1 && _selectedDistrict != null)
           RainfallOutlook(
             key: ValueKey(_selectedDistrict!.districtId),
             district: _selectedDistrict!,
@@ -1897,10 +2068,9 @@ class _DashboardState extends State<AquaSenseDashboard> {
         : hour < 17
             ? 'Good afternoon!'
             : 'Good evening!';
-    final pages = ['Home', 'Monitor', 'Predictions', 'Map', 'More'];
+    final pages = ['Home', 'Predictions', 'Map', 'More'];
     final icons = [
       Icons.dashboard_outlined,
-      Icons.water_drop_outlined,
       Icons.psychology_outlined,
       Icons.map_outlined,
       Icons.menu,
@@ -1956,19 +2126,22 @@ class _DashboardState extends State<AquaSenseDashboard> {
               ),
             ),
             IconButton(
-              tooltip: 'Guest profile',
-              onPressed: () => details('Profile', profile),
-              icon: const CircleAvatar(
+              tooltip: _currentUser == null ? 'Guest profile' : 'Account profile',
+              onPressed: () => details('Profile', _profileSheetContent),
+              icon: CircleAvatar(
                 radius: 17,
                 backgroundColor: _light,
-                child: Text('GU', style: TextStyle(fontSize: 12, color: _ink)),
+                child: Text(
+                  _userInitials,
+                  style: const TextStyle(fontSize: 12, color: _ink),
+                ),
               ),
             ),
             const SizedBox(width: 6),
           ],
         ),
         body: SafeArea(
-          child: tab == 3 && !_isInitialLoading && _initialError == null && _districts.isNotEmpty
+          child: tab == 2 && !_isInitialLoading && _initialError == null && _districts.isNotEmpty
               ? AquaDistrictMap(
                   rows: _regionalRisks,
                   mode: _modeLabel,
@@ -1994,7 +2167,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
                           child: _text(
                             tab == 0
                                 ? greeting
-                                : tab == 4
+                                : tab == 3
                                     ? 'More Modules'
                                     : pages[tab],
                             26,
@@ -2025,7 +2198,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
           selectedIndex: tab,
           onDestinationSelected: go,
           destinations: [
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < pages.length; i++)
               NavigationDestination(icon: Icon(icons[i]), label: pages[i]),
           ],
         ),
