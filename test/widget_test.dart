@@ -1,16 +1,29 @@
 import 'package:aquavision/aquasense_dashboard.dart';
 import 'package:aquavision/core/config/env.dart';
+import 'package:aquavision/models/annual_resource_model.dart';
 import 'package:aquavision/models/district_model.dart';
 import 'package:aquavision/models/forecast_model.dart';
+import 'package:aquavision/models/rainfall_observed_model.dart';
 import 'package:aquavision/models/water_history_model.dart';
 import 'package:aquavision/repositories/groundwater_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeGroundwaterRepository extends GroundwaterRepository {
-  _FakeGroundwaterRepository({this.shouldThrow = false}) : super(isDemoMode: true);
+  _FakeGroundwaterRepository({
+    this.shouldThrow = false,
+    super.isDemoMode = false,
+  });
 
   final bool shouldThrow;
+
+  static const _ahmednagar = District(
+    districtId: 'dist_ahmednagar',
+    name: 'Ahmednagar',
+    state: 'Maharashtra',
+    latitude: 19.09,
+    longitude: 74.74,
+  );
 
   static const _pune = District(
     districtId: 'dist_pune',
@@ -20,35 +33,62 @@ class _FakeGroundwaterRepository extends GroundwaterRepository {
     longitude: 73.85,
   );
 
-  static const _baramati = District(
-    districtId: 'dist_baramati',
-    name: 'Baramati',
+  static const _satara = District(
+    districtId: 'dist_satara',
+    name: 'Satara',
     state: 'Maharashtra',
-    latitude: 18.15,
-    longitude: 74.58,
+    latitude: 17.68,
+    longitude: 74.01,
   );
+
+  static const _solapur = District(
+    districtId: 'dist_solapur',
+    name: 'Solapur',
+    state: 'Maharashtra',
+    latitude: 17.66,
+    longitude: 75.91,
+  );
+
+  static const _nagpur = District(
+    districtId: 'dist_nagpur',
+    name: 'Nagpur',
+    state: 'Maharashtra',
+    latitude: 21.14,
+    longitude: 79.08,
+  );
+
+  static const _thane = District(
+    districtId: 'dist_thane',
+    name: 'Thane',
+    state: 'Maharashtra',
+    latitude: 19.21,
+    longitude: 72.97,
+  );
+
+  static const _allDistricts = [
+    _ahmednagar,
+    _nagpur,
+    _pune,
+    _satara,
+    _solapur,
+    _thane,
+  ];
+
+  @override
+  GroundwaterRepository copyWithMode(bool demoMode) =>
+      _FakeGroundwaterRepository(shouldThrow: shouldThrow, isDemoMode: demoMode);
 
   @override
   Future<List<District>> getDistricts() async {
     if (shouldThrow) throw Exception('Network error');
-    return const [_pune, _baramati];
+    return _allDistricts;
   }
 
   @override
   Future<List<WaterHistory>> getWaterHistory(String districtId) async {
     if (shouldThrow) throw Exception('Network error');
-    if (districtId == 'dist_pune') {
+    if (isDemoMode) {
       return [
-        WaterHistory(
-          districtId: districtId,
-          quarterStart: DateTime(2024, 4, 1),
-          depthMBgl: 11.4,
-          wellCount: 42,
-          rainfallMm: 310,
-          consumptionMld: 1180,
-          source: 'GSDA',
-          isDemo: true,
-        ),
         WaterHistory(
           districtId: districtId,
           quarterStart: DateTime(2024, 10, 1),
@@ -56,29 +96,128 @@ class _FakeGroundwaterRepository extends GroundwaterRepository {
           wellCount: 45,
           rainfallMm: 742,
           consumptionMld: 1240,
-          source: 'GSDA',
+          source: 'Demo',
           isDemo: true,
         ),
       ];
     }
-    return [
-      WaterHistory(
-        districtId: districtId,
-        quarterStart: DateTime(2024, 10, 1),
-        depthMBgl: 15.8,
-        wellCount: 18,
-        rainfallMm: 514,
-        consumptionMld: null,
-        source: 'GSDA',
-        isDemo: true,
-      ),
-    ];
+
+    if (districtId == 'dist_pune') {
+      return [
+        WaterHistory(
+          districtId: districtId,
+          quarterStart: DateTime(2022, 10, 1),
+          depthMBgl: 5.5,
+          wellCount: 38,
+          source: 'CGWB',
+          isDemo: false,
+        ),
+        WaterHistory(
+          districtId: districtId,
+          quarterStart: DateTime(2023, 4, 1),
+          depthMBgl: 6.03,
+          wellCount: 40,
+          source: 'CGWB',
+          isDemo: false,
+        ),
+      ];
+    }
+
+    if (districtId == 'dist_ahmednagar') {
+      return [
+        WaterHistory(
+          districtId: districtId,
+          quarterStart: DateTime(2023, 4, 1),
+          depthMBgl: 11.2,
+          wellCount: 22,
+          source: 'CGWB',
+          isDemo: false,
+        ),
+      ];
+    }
+
+    return const [];
+  }
+
+  @override
+  Future<List<RainfallObserved>> getRainfallObserved(String districtId) async {
+    if (shouldThrow) throw Exception('Network error');
+    if (isDemoMode) return const [];
+    if (districtId == 'dist_pune') {
+      return [
+        RainfallObserved(
+          districtId: districtId,
+          quarterStart: DateTime(2023, 1, 1),
+          reportedMm: 12.4,
+          reportingDays: 90,
+          quarterDays: 90,
+        ),
+        RainfallObserved(
+          districtId: districtId,
+          quarterStart: DateTime(2023, 4, 1),
+          reportedMm: 739.8,
+          reportingDays: 19,
+          quarterDays: 91,
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  @override
+  Future<AnnualResource?> getLatestAnnualResource(String districtId) async {
+    if (shouldThrow) throw Exception('Network error');
+    if (isDemoMode) return null;
+    switch (districtId) {
+      case 'dist_pune':
+        return const AnnualResource(
+          districtId: 'dist_pune',
+          referenceYear: 2025,
+          stageOfExtractionPct: 63.23,
+          category: 'safe',
+          source: 'CGWB',
+        );
+      case 'dist_ahmednagar':
+        return const AnnualResource(
+          districtId: 'dist_ahmednagar',
+          referenceYear: 2025,
+          stageOfExtractionPct: 104.5,
+          category: 'over_exploited',
+          source: 'CGWB',
+        );
+      case 'dist_solapur':
+        return const AnnualResource(
+          districtId: 'dist_solapur',
+          referenceYear: 2025,
+          stageOfExtractionPct: 92.1,
+          category: 'critical',
+          source: 'CGWB',
+        );
+      case 'dist_satara':
+        return const AnnualResource(
+          districtId: 'dist_satara',
+          referenceYear: 2025,
+          stageOfExtractionPct: 74.0,
+          category: 'semi_critical',
+          source: 'CGWB',
+        );
+      case 'dist_nagpur':
+        return const AnnualResource(
+          districtId: 'dist_nagpur',
+          referenceYear: 2025,
+          stageOfExtractionPct: 48.2,
+          category: 'safe',
+          source: 'CGWB',
+        );
+      default:
+        return null;
+    }
   }
 
   @override
   Future<Forecast?> getLatestForecast(String districtId) async {
     if (shouldThrow) throw Exception('Network error');
-    if (districtId == 'dist_pune') {
+    if (isDemoMode && districtId == 'dist_pune') {
       return Forecast(
         districtId: districtId,
         asOf: DateTime(2024, 12, 1),
@@ -87,7 +226,7 @@ class _FakeGroundwaterRepository extends GroundwaterRepository {
         riskScore: 76,
         riskLevel: 'high',
         modelVersion: 'v1.0-demo',
-        recommendation: 'Desilt recharge pits before summer.',
+        recommendation: 'Demo recommendation.',
         isDemo: true,
       );
     }
@@ -103,21 +242,31 @@ class _FakeGroundwaterRepository extends GroundwaterRepository {
   @override
   Future<List<RegionalRisk>> getRegionalRisks() async {
     if (shouldThrow) throw Exception('Network error');
-    final puneHistory = await getWaterHistory('dist_pune');
-    final puneForecast = await getLatestForecast('dist_pune');
-    final baramatiHistory = await getWaterHistory('dist_baramati');
-    return [
-      RegionalRisk(
-        district: _pune,
-        latestHistory: puneHistory.last,
-        latestForecast: puneForecast,
-      ),
-      RegionalRisk(
-        district: _baramati,
-        latestHistory: baramatiHistory.first,
-        latestForecast: null,
-      ),
-    ];
+    final items = <RegionalRisk>[];
+    for (final d in _allDistricts) {
+      final hist = await getWaterHistory(d.districtId);
+      final rain = await getRainfallObserved(d.districtId);
+      final res = await getLatestAnnualResource(d.districtId);
+      final fc = await getLatestForecast(d.districtId);
+      items.add(
+        RegionalRisk(
+          district: d,
+          latestHistory: hist.isNotEmpty ? hist.last : null,
+          latestRainfall: rain.isNotEmpty ? rain.last : null,
+          annualResource: res,
+          latestForecast: fc,
+        ),
+      );
+    }
+    items.sort((a, b) {
+      final aStage = a.stageOfExtractionPct;
+      final bStage = b.stageOfExtractionPct;
+      if (aStage != null && bStage != null) return bStage.compareTo(aStage);
+      if (aStage != null) return -1;
+      if (bStage != null) return 1;
+      return a.district.name.compareTo(b.district.name);
+    });
+    return items;
   }
 }
 
@@ -222,7 +371,12 @@ class _LiveMaharashtraRepository extends GroundwaterRepository {
 }
 
 void main() {
-  test('Models safely parse nullable fields and numeric types', () {
+  test('EnvConfig defaults to real data mode (isDemoMode = false)', () {
+    expect(EnvConfig.isDemoMode, isFalse);
+  });
+
+  test('Models safely parse nullable fields, rainfall coverage, and resources',
+      () {
     final district = District.fromJson({
       'district_id': 'd1',
       'name': 'Nashik',
@@ -238,19 +392,46 @@ void main() {
 
     final history = WaterHistory.fromJson({
       'district_id': 'd1',
-      'quarter_start': '2024-07-01',
-      'depth_m_bgl': 10,
-      'well_count': '25',
+      'quarter_start': '2023-04-01',
+      'depth_m_bgl': 6.03,
+      'well_count': '40',
       'rainfall_mm': null,
-      'consumption_mld': '870.5',
-      'is_demo': true,
+      'rainfall_days': 19,
+      'quarter_days': 91,
+      'consumption_mld': null,
+      'is_demo': false,
     });
-    expect(history.quarterLabel(), 'Q3 2024');
-    expect(history.depthMBgl, 10.0);
-    expect(history.wellCount, 25);
+    expect(history.quarterLabel(), 'Q2 2023');
+    expect(history.depthMBgl, closeTo(6.03, 0.001));
+    expect(history.wellCount, 40);
     expect(history.rainfallMm, isNull);
-    expect(history.consumptionMld, 870.5);
-    expect(history.isDemo, isTrue);
+    expect(history.rainfallDays, 19);
+    expect(history.quarterDays, 91);
+    expect(history.isDemo, isFalse);
+
+    final rainfall = RainfallObserved.fromJson({
+      'district_id': 'd1',
+      'quarter_start': '2023-04-01',
+      'reported_mm': '739.8',
+      'reporting_days': 19,
+      'quarter_days': 91,
+    });
+    expect(rainfall.quarterLabel(), 'Q2 2023');
+    expect(rainfall.reportedMm, closeTo(739.8, 0.001));
+    expect(rainfall.hasIncompleteCoverage, isTrue);
+    expect(rainfall.coverageLabel, '19 of 91 days reported');
+
+    final resource = AnnualResource.fromJson({
+      'district_id': 'd1',
+      'reference_year': 2025,
+      'stage_of_extraction_pct': 63.23,
+      'category': 'semi_critical',
+      'source': 'CGWB',
+    });
+    expect(resource.referenceYear, 2025);
+    expect(resource.stageOfExtractionPct, closeTo(63.23, 0.001));
+    expect(resource.extractionCategory, ExtractionCategory.semiCritical);
+    expect(resource.displayCategory, 'Semi-Critical');
 
     final forecast = Forecast.fromJson({
       'district_id': 'd1',
@@ -266,7 +447,8 @@ void main() {
     expect(forecast.riskCategory, RiskCategory.moderate);
   });
 
-  testWidgets('AquaSenseDashboard loads dynamic districts and updates on change',
+  testWidgets(
+      'AquaSenseDashboard defaults to Pune in Historical Data mode and renders KPIs, assessment, and searchable selector',
       (WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -278,24 +460,70 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Demo Data'), findsOneWidget);
-    expect(find.text('12.4 m'), findsOneWidget);
-    expect(find.text('742 mm'), findsOneWidget);
-    expect(find.text('1,240 ML/day'), findsOneWidget);
-    expect(find.text('High'), findsAtLeastNWidgets(1));
-    expect(find.text('Desilt recharge pits before summer.'), findsAtLeastNWidgets(1));
+    expect(find.text('Historical Data'), findsOneWidget);
+    expect(find.text('Live Data'), findsNothing);
+    expect(find.text('Pune, Maharashtra'), findsAtLeastNWidgets(1));
+    expect(find.text('6.03 m'), findsOneWidget);
+    expect(find.text('739.8 mm'), findsOneWidget);
+    expect(find.text('63.23%'), findsOneWidget);
+    expect(find.text('40'), findsOneWidget);
+    expect(find.textContaining('19/91 days'), findsOneWidget);
+    expect(find.text('Groundwater Extraction Assessment'), findsOneWidget);
+    expect(find.text('Regional Groundwater Assessment'), findsOneWidget);
+    expect(find.text('Rule-based recommendations'), findsOneWidget);
 
-    // Switch district to Baramati (missing forecast and consumption, single history point)
-    await tester.tap(find.byType(DropdownButtonFormField<District>));
+    // Regional top 5 only (Thane has null extraction so should be 6th and omitted from top 5)
+    expect(find.text('Ahmednagar, Maharashtra'), findsOneWidget);
+    expect(find.text('Thane, Maharashtra'), findsNothing);
+
+    // Open Predictions tab -> displays Forecast pending when no non-demo forecast exists
+    await tester.tap(find.text('Predictions'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Baramati, Maharashtra').last);
+    expect(find.text('Forecast pending'), findsAtLeastNWidgets(1));
+
+    // Switch back to Home and search for Thane (missing observations & resource)
+    await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
 
-    expect(find.text('15.8 m'), findsOneWidget);
-    expect(find.text('514 mm'), findsOneWidget);
-    // Missing consumption, depletion rate (only 1 data point), and forecast recommendation
-    expect(find.text('Data unavailable'), findsAtLeastNWidgets(2));
-    expect(find.text('Unknown'), findsAtLeastNWidgets(1));
+    await tester.tap(find.byKey(const Key('district_selector_button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('district_search_field')),
+      'Thane',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Thane, Maharashtra').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Thane, Maharashtra'), findsAtLeastNWidgets(1));
+    expect(find.text('Data unavailable'), findsAtLeastNWidgets(4));
+  });
+
+  testWidgets('AquaSenseDashboard See All regional screen lists all districts',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AquaSenseDashboard(
+          repository: _FakeGroundwaterRepository(),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('See all'));
+    await tester.tap(find.text('See all'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Regional Groundwater Assessment'), findsOneWidget);
+    expect(find.text('6 districts'), findsOneWidget);
+    expect(find.text('Ahmednagar, Maharashtra'), findsOneWidget);
+
+    await tester.tap(find.text('Ahmednagar, Maharashtra'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('11.20 m'), findsOneWidget);
+    expect(find.text('104.50%'), findsOneWidget);
   });
 
   testWidgets('AquaSenseDashboard shows error and retry button on failure',
@@ -315,47 +543,43 @@ void main() {
   });
 
   testWidgets(
-      'Live mode loads non-demo metrics for both Gadchiroli and Pune with null consumption',
+      'AquaSenseDashboard shows rainfall coverage details and supports demo mode fallback in Settings',
       (WidgetTester tester) async {
-    expect(EnvConfig.isDemoMode, isFalse);
-
     await tester.pumpWidget(
       MaterialApp(
         home: AquaSenseDashboard(
-          repository: _LiveMaharashtraRepository(),
+          repository: _FakeGroundwaterRepository(),
         ),
       ),
     );
 
     await tester.pumpAndSettle();
 
-    // Live Data badge should be shown, and Gadchiroli (first alphabetically) loads non-demo metrics.
-    expect(find.text('Live Data'), findsOneWidget);
-    expect(find.text('4.8 m'), findsOneWidget);
-    expect(find.text('450 mm'), findsOneWidget);
-    expect(find.text('Annual depth increase'), findsOneWidget);
-    // Only Water Consumption lacks data when consumption_mld is null.
-    expect(find.text('No consumption records'), findsOneWidget);
-
-    // Switch to Pune (mh-pune) and verify its 9 non-demo metrics also load cleanly.
-    await tester.tap(find.byType(DropdownButtonFormField<District>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Pune, Maharashtra').last);
+    // Open rainfall coverage details
+    await tester.ensureVisible(find.text('View coverage details'));
+    await tester.tap(find.text('View coverage details'));
     await tester.pumpAndSettle();
 
-    expect(find.text('8.0 m'), findsOneWidget);
-    expect(find.text('300 mm'), findsOneWidget);
-    expect(find.text('Annual depth increase'), findsOneWidget);
-    expect(find.text('No consumption records'), findsOneWidget);
+    expect(find.text('Observed Rainfall Coverage'), findsOneWidget);
+    expect(find.text('19 of 91 days reported'), findsOneWidget);
 
-    // Switch back to Gadchiroli (mh-gadchiroli) and verify metrics update accurately.
-    await tester.tap(find.byType(DropdownButtonFormField<District>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Gadchiroli, Maharashtra').last);
+    await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
-    expect(find.text('4.8 m'), findsOneWidget);
-    expect(find.text('450 mm'), findsOneWidget);
-    expect(find.text('Annual depth increase'), findsOneWidget);
+    // Open More -> Settings -> toggle Demonstration Mode fallback
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Demonstration Mode (Fallback)'), findsOneWidget);
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Demo Data'), findsOneWidget);
+    expect(
+      find.text('Demonstration mode: showing demo records only (is_demo = true).'),
+      findsOneWidget,
+    );
   });
 }

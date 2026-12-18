@@ -3,33 +3,37 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'core/config/env.dart';
+import 'models/annual_resource_model.dart';
 import 'models/district_model.dart';
 import 'models/forecast_model.dart';
+import 'models/model_parsing.dart';
+import 'models/rainfall_observed_model.dart';
 import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
-import 'services/groundwater_api_service.dart';
+import 'services/conservation_advisor.dart';
+import 'widgets/regional_assessment_screen.dart';
+import 'widgets/aquasense_district_map.dart';
 
-const _ink = Color(0xff102a43),
-    _sea = Color(0xff168aad),
-    _sky = Color(0xff48cae4),
-    _line = Color(0xffdce5ef),
-    _muted = Color(0xff505f76),
-    _green = Color(0xff006a60),
-    _yellow = Color(0xffca8a04),
-    _orange = Color(0xffea580c),
-    _red = Color(0xffba1a1a),
-    _grey = Color(0xff64748b),
-    _light = Color(0xffd1e4ff);
+const _ink = AquaSenseTheme.ink,
+    _sea = AquaSenseTheme.sea,
+    _sky = AquaSenseTheme.sky,
+    _line = AquaSenseTheme.line,
+    _muted = AquaSenseTheme.muted,
+    _green = AquaSenseTheme.green,
+    _orange = AquaSenseTheme.orange,
+    _red = AquaSenseTheme.red,
+    _grey = AquaSenseTheme.grey,
+    _light = AquaSenseTheme.light;
 
 const _unavailableText = 'Data unavailable';
+const _forecastPendingText = 'Forecast pending';
 
 Color _riskColor(RiskCategory category) {
   switch (category) {
     case RiskCategory.low:
       return _green;
     case RiskCategory.moderate:
-      return _yellow;
+      return AquaSenseTheme.yellow;
     case RiskCategory.high:
       return _orange;
     case RiskCategory.critical:
@@ -78,7 +82,10 @@ Widget _card(List<Widget> items, {Color border = _line}) => Container(
           ),
         ],
       ),
-      child: _stack(items),
+      child: Material(
+        type: MaterialType.transparency,
+        child: _stack(items),
+      ),
     );
 
 Widget _badge(String label, {Color? color}) {
@@ -111,7 +118,7 @@ class AquaSenseDashboard extends StatefulWidget {
 }
 
 class _DashboardState extends State<AquaSenseDashboard> {
-  late final GroundwaterRepository _repository;
+  late GroundwaterRepository _repository;
   final ScrollController scroll = ScrollController();
 
   int tab = 0;
@@ -125,11 +132,14 @@ class _DashboardState extends State<AquaSenseDashboard> {
   List<District> _districts = const [];
   District? _selectedDistrict;
   List<WaterHistory> _history = const [];
+  List<RainfallObserved> _rainfallObserved = const [];
+  AnnualResource? _annualResource;
   Forecast? _latestForecast;
   List<Forecast> _forecastHistory = const [];
   List<RegionalRisk> _regionalRisks = const [];
 
   int _districtRequestSeq = 0;
+  int _initialRequestSeq = 0;
 
   final GlobalKey<FormState> _v1FormKey = GlobalKey<FormState>();
   final TextEditingController _v1PrevLevelController = TextEditingController();
@@ -173,7 +183,13 @@ class _DashboardState extends State<AquaSenseDashboard> {
     super.dispose();
   }
 
+  String get _modeLabel =>
+      _repository.isDemoMode ? 'Demo Data' : 'Historical Data';
+
+  Color get _modeColor => _repository.isDemoMode ? _sea : _green;
+
   Future<void> _loadInitialData({bool showLoader = true}) async {
+    final initSeq = ++_initialRequestSeq;
     if (showLoader && mounted) {
       setState(() {
         _isInitialLoading = true;
@@ -187,7 +203,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
         _repository.getRegionalRisks(),
       ]);
 
-      if (!mounted) return;
+      if (!mounted || initSeq != _initialRequestSeq) return;
 
       final districts = results[0] as List<District>;
       final regionalRisks = results[1] as List<RegionalRisk>;
@@ -195,10 +211,15 @@ class _DashboardState extends State<AquaSenseDashboard> {
       District? nextSelected;
       if (districts.isNotEmpty) {
         final previousId = _selectedDistrict?.districtId;
-        nextSelected = districts.firstWhere(
-          (d) => d.districtId == previousId,
-          orElse: () => districts.first,
-        );
+        if (previousId != null) {
+          for (final d in districts) {
+            if (d.districtId == previousId) {
+              nextSelected = d;
+              break;
+            }
+          }
+        }
+        nextSelected ??= _findDefaultDistrict(districts);
       }
 
       setState(() {
@@ -209,6 +230,8 @@ class _DashboardState extends State<AquaSenseDashboard> {
         _initialError = null;
         if (nextSelected == null) {
           _history = const [];
+          _rainfallObserved = const [];
+          _annualResource = null;
           _latestForecast = null;
           _forecastHistory = const [];
           _districtError = null;
@@ -219,12 +242,21 @@ class _DashboardState extends State<AquaSenseDashboard> {
         await _loadDistrictDetails(nextSelected.districtId);
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || initSeq != _initialRequestSeq) return;
       setState(() {
         _isInitialLoading = false;
         _initialError = _formatError(error);
       });
     }
+  }
+
+  District _findDefaultDistrict(List<District> districts) {
+    for (final district in districts) {
+      if (district.name.trim().toLowerCase() == 'pune') {
+        return district;
+      }
+    }
+    return districts.first;
   }
 
   Future<void> _loadDistrictDetails(String districtId) async {
@@ -239,6 +271,8 @@ class _DashboardState extends State<AquaSenseDashboard> {
     try {
       final results = await Future.wait<dynamic>([
         _repository.getWaterHistory(districtId),
+        _repository.getRainfallObserved(districtId),
+        _repository.getLatestAnnualResource(districtId),
         _repository.getLatestForecast(districtId),
         _repository.getForecastHistory(districtId),
       ]);
@@ -246,20 +280,20 @@ class _DashboardState extends State<AquaSenseDashboard> {
       if (!mounted || requestSeq != _districtRequestSeq) return;
 
       final history = List<WaterHistory>.from(results[0] as List<WaterHistory>)
-        ..sort((a, b) {
-          final ad = a.quarterStart;
-          final bd = b.quarterStart;
-          if (ad == null && bd == null) return 0;
-          if (ad == null) return 1;
-          if (bd == null) return -1;
-          return ad.compareTo(bd);
-        });
-      final latestForecast = results[1] as Forecast?;
+        ..sort((a, b) => _compareNullableDates(a.quarterStart, b.quarterStart));
+      final rainfall =
+          List<RainfallObserved>.from(results[1] as List<RainfallObserved>)
+            ..sort((a, b) =>
+                _compareNullableDates(a.quarterStart, b.quarterStart));
+      final annualResource = results[2] as AnnualResource?;
+      final latestForecast = results[3] as Forecast?;
       final forecastHistory =
-          _deduplicateForecasts(results[2] as List<Forecast>);
+          _deduplicateForecasts(results[4] as List<Forecast>);
 
       setState(() {
         _history = history;
+        _rainfallObserved = rainfall;
+        _annualResource = annualResource;
         _latestForecast = latestForecast;
         _forecastHistory = forecastHistory;
         _isDistrictLoading = false;
@@ -272,6 +306,13 @@ class _DashboardState extends State<AquaSenseDashboard> {
         _districtError = _formatError(error);
       });
     }
+  }
+
+  static int _compareNullableDates(DateTime? a, DateTime? b) {
+    if (a == null && b == null) return 0;
+    if (a == null) return 1;
+    if (b == null) return -1;
+    return a.compareTo(b);
   }
 
   List<Forecast> _deduplicateForecasts(List<Forecast> raw) {
@@ -315,109 +356,30 @@ class _DashboardState extends State<AquaSenseDashboard> {
     }
     setState(() {
       _selectedDistrict = district;
-      _v1PredictSeq++;
-      _isV1Predicting = false;
-      _v1PredictedLevelMBgl = null;
-      _v1PredictionDistrict = null;
-      _v1PredictionMonth = null;
-      _v1PredictionSeason = null;
-      _v1PredictionError = null;
+      _history = const [];
+      _rainfallObserved = const [];
+      _annualResource = null;
+      _latestForecast = null;
+      _forecastHistory = const [];
+      _districtError = null;
     });
     _loadDistrictDetails(district.districtId);
   }
 
-  String _seasonForMonth(int month) {
-    switch (month) {
-      case 12:
-      case 1:
-      case 2:
-        return 'winter';
-      case 3:
-      case 4:
-      case 5:
-        return 'pre_monsoon';
-      case 6:
-      case 7:
-      case 8:
-      case 9:
-        return 'monsoon';
-      case 10:
-      case 11:
-        return 'post_monsoon';
-      default:
-        return 'winter';
-    }
-  }
-
-  String _formatV1PredictionError(Object error) {
-    if (error is TimeoutException) {
-      return 'Prediction request timed out. Please verify the backend is reachable and try again.';
-    }
-    final raw = error.toString().replaceFirst('Exception: ', '').trim();
-    if (raw.isEmpty) {
-      return 'Unable to fetch groundwater prediction. Please try again.';
-    }
-    return raw;
-  }
-
-  Future<void> _submitV1Prediction() async {
-    if (_isV1Predicting) return;
-    FocusScope.of(context).unfocus();
-
-    final district = _selectedDistrict;
-    if (district == null || district.name.trim().isEmpty) {
-      setState(() {
-        _v1PredictedLevelMBgl = null;
-        _v1PredictionError = 'Please select a district before predicting.';
-      });
-      return;
-    }
-
-    if (!(_v1FormKey.currentState?.validate() ?? false)) {
-      return;
-    }
-
-    final previousLevel = double.parse(_v1PrevLevelController.text.trim());
-    final monthsSincePrevious =
-        double.parse(_v1MonthsGapController.text.trim());
-    final month = _v1TargetMonth;
-    final season = _seasonForMonth(month);
-    final reqSeq = ++_v1PredictSeq;
-
+  void _toggleDemoMode(bool enableDemo) {
+    if (_repository.isDemoMode == enableDemo) return;
+    _districtRequestSeq++;
     setState(() {
-      _isV1Predicting = true;
-      _v1PredictionError = null;
-      _v1PredictedLevelMBgl = null;
-      _v1PredictionDistrict = null;
-      _v1PredictionMonth = null;
-      _v1PredictionSeason = null;
+      _repository = _repository.copyWithMode(enableDemo);
+      _history = const [];
+      _rainfallObserved = const [];
+      _annualResource = null;
+      _latestForecast = null;
+      _forecastHistory = const [];
+      _regionalRisks = const [];
+      _districtError = null;
     });
-
-    try {
-      final predictedLevel = await GroundwaterApiService.predict(
-        district: district.name,
-        month: month,
-        season: season,
-        previousLevel: previousLevel,
-        monthsSincePrevious: monthsSincePrevious,
-      );
-
-      if (!mounted || reqSeq != _v1PredictSeq) return;
-      setState(() {
-        _isV1Predicting = false;
-        _v1PredictedLevelMBgl = predictedLevel;
-        _v1PredictionDistrict = district.displayLabel;
-        _v1PredictionMonth = month;
-        _v1PredictionSeason = season;
-      });
-    } catch (error) {
-      if (!mounted || reqSeq != _v1PredictSeq) return;
-      setState(() {
-        _isV1Predicting = false;
-        _v1PredictedLevelMBgl = null;
-        _v1PredictionError = _formatV1PredictionError(error);
-      });
-    }
+    _loadInitialData();
   }
 
   void go(int i) {
@@ -452,21 +414,94 @@ class _DashboardState extends State<AquaSenseDashboard> {
     );
   }
 
-  WaterHistory? get _latestHistory {
-    for (int i = _history.length - 1; i >= 0; i--) {
-      if (_history[i].quarterStart != null) return _history[i];
+  Future<void> _openDistrictSearch() async {
+    if (_districts.isEmpty) return;
+    final picked = await showModalBottomSheet<District>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      showDragHandle: true,
+      builder: (_) => DistrictSearchSheet(
+        districts: _districts,
+        selectedDistrict: _selectedDistrict,
+      ),
+    );
+    if (picked != null && mounted) {
+      _selectDistrict(picked);
     }
-    return _history.isNotEmpty ? _history.last : null;
   }
 
-  WaterHistory? get _previousHistory {
-    if (_history.length < 2) return null;
-    return _history[_history.length - 2];
+  Future<void> _openRegionalSeeAll() async {
+    final picked = await Navigator.of(context).push<District>(
+      MaterialPageRoute(
+        builder: (_) => RegionalAssessmentScreen(
+          assessments: _regionalRisks,
+          selectedDistrict: _selectedDistrict,
+          isDemoMode: _repository.isDemoMode,
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      _selectDistrict(picked);
+    }
   }
 
-  /// Calculates annual depletion rate (m/year) only when >= 2 chronological
+  WaterHistory? get _latestDepthRecord {
+    for (int i = _history.length - 1; i >= 0; i--) {
+      if (_history[i].depthMBgl != null) return _history[i];
+    }
+    return null;
+  }
+
+  WaterHistory? get _previousDepthRecord {
+    final latest = _latestDepthRecord;
+    if (latest == null) return null;
+    final latestIdx = _history.indexOf(latest);
+    for (int i = latestIdx - 1; i >= 0; i--) {
+      if (_history[i].depthMBgl != null) return _history[i];
+    }
+    return null;
+  }
+
+  WaterHistory? get _latestWellRecord {
+    for (int i = _history.length - 1; i >= 0; i--) {
+      if (_history[i].wellCount != null) return _history[i];
+    }
+    return null;
+  }
+
+  /// Active rainfall observations: uses `rainfall_observed` in real data mode,
+  /// and falls back to demo `water_history` rainfall only when demo mode is active.
+  List<RainfallObserved> get _effectiveRainfallObservations {
+    if (!_repository.isDemoMode) {
+      return _rainfallObserved;
+    }
+    return _history
+        .where((h) => h.quarterStart != null)
+        .map(
+          (h) => RainfallObserved(
+            districtId: h.districtId,
+            quarterStart: h.quarterStart,
+            reportedMm: h.rainfallMm,
+            reportingDays: h.rainfallDays,
+            quarterDays: h.quarterDays,
+          ),
+        )
+        .toList();
+  }
+
+  RainfallObserved? get _latestRainfallRecord {
+    final list = _effectiveRainfallObservations;
+    for (int i = list.length - 1; i >= 0; i--) {
+      if (list[i].reportedMm != null) return list[i];
+    }
+    return list.isNotEmpty ? list.last : null;
+  }
+
+  /// Calculates annual depth change (m/year BGL) only when >= 2 chronological
   /// depth measurements exist across a non-zero date span.
-  double? get _depletionRatePerYear {
+  double? get _depthTrendPerYear {
     final valid = _history
         .where((h) => h.quarterStart != null && h.depthMBgl != null)
         .toList();
@@ -524,35 +559,40 @@ class _DashboardState extends State<AquaSenseDashboard> {
 
   Widget get region {
     if (_districts.isEmpty) return const SizedBox.shrink();
-    return DropdownButtonFormField<District>(
-      key: ValueKey(_selectedDistrict?.districtId ?? 'none'),
-      initialValue: _selectedDistrict,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: 'District / Region',
-        prefixIcon: const Icon(Icons.location_on_outlined, color: _sea),
-        filled: true,
-        fillColor: Colors.white,
-        enabledBorder: OutlineInputBorder(
-          borderSide: const BorderSide(color: _line),
-          borderRadius: BorderRadius.circular(12),
-        ),
-      ),
-      items: [
-        for (final district in _districts)
-          DropdownMenuItem(
-            value: district,
-            child: Text(
-              district.displayLabel,
-              overflow: TextOverflow.ellipsis,
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        key: const Key('district_selector_button'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: _openDistrictSearch,
+        child: InputDecorator(
+          decoration: InputDecoration(
+            labelText: 'Maharashtra District (${_districts.length})',
+            prefixIcon: const Icon(Icons.location_on_outlined, color: _sea),
+            suffixIcon: const Icon(Icons.search, color: _muted),
+            filled: true,
+            fillColor: Colors.white,
+            enabledBorder: OutlineInputBorder(
+              borderSide: const BorderSide(color: _line),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            border: OutlineInputBorder(
+              borderSide: const BorderSide(color: _line),
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
-      ],
-      onChanged: (district) {
-        if (district != null) {
-          _selectDistrict(district);
-        }
-      },
+          child: Text(
+            _selectedDistrict?.displayLabel ?? _unavailableText,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 15,
+              color: _ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -569,112 +609,91 @@ class _DashboardState extends State<AquaSenseDashboard> {
       ]);
 
   Widget get metrics {
-    final latest = _latestHistory;
-    final previous = _previousHistory;
+    final latestDepthRec = _latestDepthRecord;
+    final prevDepthRec = _previousDepthRecord;
 
-    final depth = latest?.depthMBgl;
-    final prevDepth = previous?.depthMBgl;
     String depthValue = _unavailableText;
-    String depthHint = 'No historical depth records';
+    String depthHint = 'No depth observations';
     Color depthColor = _grey;
-    if (depth != null) {
-      depthValue = '${depth.toStringAsFixed(1)} m';
-      if (prevDepth != null) {
-        final delta = depth - prevDepth;
+    if (latestDepthRec?.depthMBgl != null) {
+      final depth = latestDepthRec!.depthMBgl!;
+      depthValue = '${depth.toStringAsFixed(2)} m';
+      final quarter = latestDepthRec.quarterLabel();
+      if (prevDepthRec?.depthMBgl != null) {
+        final delta = depth - prevDepthRec!.depthMBgl!;
         if (delta > 0.05) {
-          depthHint = '+${delta.toStringAsFixed(1)} m vs prev quarter';
+          depthHint = '$quarter • +${delta.toStringAsFixed(2)} m (declining)';
           depthColor = _red;
         } else if (delta < -0.05) {
-          depthHint = '${delta.toStringAsFixed(1)} m (recovering)';
+          depthHint = '$quarter • ${delta.toStringAsFixed(2)} m (recovering)';
           depthColor = _green;
         } else {
-          depthHint = 'Stable vs prev quarter';
+          depthHint = '$quarter • Stable vs prev.';
           depthColor = _muted;
         }
       } else {
-        depthHint = 'Quarter: ${latest!.quarterLabel()}';
+        depthHint = 'Measured $quarter';
         depthColor = _muted;
       }
     }
 
-    final rain = latest?.rainfallMm;
+    final rainRecord = _latestRainfallRecord;
     String rainValue = _unavailableText;
-    String rainHint = 'No rainfall records';
+    String rainHint = 'No rainfall observations';
     Color rainColor = _grey;
-    if (rain != null) {
-      rainValue = '${_formatNumber(rain, decimals: 0)} mm';
-      final rainHistory =
-          _history.map((h) => h.rainfallMm).whereType<double>().toList();
-      if (rainHistory.length >= 2) {
-        final avg = rainHistory.reduce((a, b) => a + b) / rainHistory.length;
-        if (avg > 0) {
-          final pct = ((rain - avg) / avg) * 100;
-          rainHint =
-              '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% vs period avg';
-          rainColor = pct < -10
-              ? _orange
-              : pct < 0
-                  ? _yellow
-                  : _green;
-        } else {
-          rainHint = 'Quarter: ${latest!.quarterLabel()}';
-          rainColor = _muted;
-        }
+    if (rainRecord?.reportedMm != null) {
+      rainValue = '${_formatNumber(rainRecord!.reportedMm!, decimals: 1)} mm';
+      final quarter = rainRecord.quarterLabel();
+      if (rainRecord.hasCoverageCounts) {
+        rainHint =
+            '$quarter • ${rainRecord.reportingDays}/${rainRecord.quarterDays} days';
+        rainColor = rainRecord.hasIncompleteCoverage ? _orange : _green;
       } else {
-        rainHint = 'Quarter: ${latest!.quarterLabel()}';
+        rainHint = 'Measured $quarter';
         rainColor = _muted;
       }
     }
 
-    final consumption = latest?.consumptionMld;
-    final prevConsumption = previous?.consumptionMld;
-    String consumptionValue = _unavailableText;
-    String consumptionHint = 'No consumption records';
-    Color consumptionColor = _grey;
-    if (consumption != null) {
-      consumptionValue = '${_formatNumber(consumption, decimals: 0)} ML/day';
-      if (prevConsumption != null && prevConsumption > 0) {
-        final pct = ((consumption - prevConsumption) / prevConsumption) * 100;
-        consumptionHint =
-            '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% vs prev quarter';
-        consumptionColor = pct > 0 ? _red : _green;
-      } else if ((latest?.source ?? '').trim().isNotEmpty) {
-        consumptionHint = 'Source: ${latest!.source!.trim()}';
-        consumptionColor = _muted;
-      } else {
-        consumptionHint = 'Quarter: ${latest!.quarterLabel()}';
-        consumptionColor = _muted;
-      }
+    final resource = _annualResource;
+    String stageValue = _unavailableText;
+    String stageHint = _repository.isDemoMode
+        ? 'Real assessment disabled in demo mode'
+        : 'No annual resource data';
+    Color stageColor = _grey;
+    if (resource?.stageOfExtractionPct != null) {
+      stageValue = '${resource!.stageOfExtractionPct!.toStringAsFixed(2)}%';
+      final yearStr = resource.referenceYear != null
+          ? 'Ref. ${resource.referenceYear}'
+          : 'Ref. year N/A';
+      stageHint = '$yearStr • ${resource.displayCategory}';
+      stageColor = AquaSenseTheme.extractionColor(resource.extractionCategory);
     }
 
-    final rate = _depletionRatePerYear;
-    String rateValue = _unavailableText;
-    String rateHint = 'Insufficient historical data';
-    Color rateColor = _grey;
-    if (rate != null) {
-      rateValue = '${rate.toStringAsFixed(2)} m/year';
-      if (rate > 0.05) {
-        rateHint = 'Annual depth increase';
-        rateColor = _orange;
-      } else if (rate < -0.05) {
-        rateHint = 'Annual water recovery';
-        rateColor = _green;
-      } else {
-        rateHint = 'Stable annual trend';
-        rateColor = _green;
-      }
+    final wellRecord = _latestWellRecord;
+    String wellsValue = _unavailableText;
+    String wellsHint = 'No well count records';
+    Color wellsColor = _grey;
+    if (wellRecord?.wellCount != null) {
+      wellsValue = '${wellRecord!.wellCount}';
+      wellsHint = 'Measured ${wellRecord.quarterLabel()}';
+      wellsColor = _muted;
     }
 
     final items = [
-      metric('Groundwater Level', depthValue, depthHint, depthColor),
-      metric('Quarterly Rainfall', rainValue, rainHint, rainColor),
       metric(
-        'Water Consumption',
-        consumptionValue,
-        consumptionHint,
-        consumptionColor,
+        'Latest Groundwater Depth (m BGL)',
+        depthValue,
+        depthHint,
+        depthColor,
       ),
-      metric('Depletion Rate', rateValue, rateHint, rateColor),
+      metric('Reported Rainfall (mm)', rainValue, rainHint, rainColor),
+      metric(
+        'Groundwater Extraction Stage (%)',
+        stageValue,
+        stageHint,
+        stageColor,
+      ),
+      metric('Monitoring Wells', wellsValue, wellsHint, wellsColor),
     ];
 
     return LayoutBuilder(
@@ -697,27 +716,78 @@ class _DashboardState extends State<AquaSenseDashboard> {
     );
   }
 
-  Widget get risk {
-    final forecast = _latestForecast;
-    final category = forecast?.riskCategory ?? RiskCategory.unknown;
+  /// Official annual groundwater extraction assessment card (`annual_resources`).
+  Widget get extractionAssessment {
+    final resource = _annualResource;
     final districtName = _selectedDistrict?.name ?? 'District';
-    final quarterInfo = forecast?.targetQuarter != null
-        ? 'Target ${forecast!.targetQuarterLabel()}'
-        : 'No forecast quarter';
-    final scoreInfo = forecast?.riskScore != null
-        ? 'Risk score: ${forecast!.riskScore}/100'
-        : 'Risk score: $_unavailableText';
+    final category =
+        resource?.extractionCategory ?? ExtractionCategory.unknown;
+    final categoryColor = AquaSenseTheme.extractionColor(category);
+    final yearText = resource?.referenceYear != null
+        ? 'Reference Year: ${resource!.referenceYear}'
+        : 'Reference Year: $_unavailableText';
+    final stageText = resource?.stageOfExtractionPct != null
+        ? 'Extraction Stage: ${resource!.stageOfExtractionPct!.toStringAsFixed(2)}%'
+        : 'Extraction Stage: $_unavailableText';
+    final sourceText = (resource?.source ?? '').trim();
 
     return _card([
       Row(
         children: [
           Expanded(
             child: _stack([
-              _text('Water Scarcity Risk', 15, _ink, FontWeight.bold),
+              _title('Groundwater Extraction Assessment'),
+              _text(
+                '$districtName • $yearText',
+                12,
+                _muted,
+              ),
+            ], 3),
+          ),
+          _badge(
+            resource?.displayCategory ?? category.label,
+            color: categoryColor,
+          ),
+        ],
+      ),
+      _text(stageText, 14, _ink, FontWeight.w600),
+      _text(
+        sourceText.isNotEmpty
+            ? 'Source: $sourceText • Annual resource assessment (not an ML forecast)'
+            : 'Annual resource assessment from official groundwater records (not an ML forecast)',
+        12,
+        _muted,
+      ),
+    ]);
+  }
+
+  /// Forecast status card for Predictions / alerts (never fabricates predictions).
+  Widget get risk {
+    final forecast = _latestForecast;
+    final districtName = _selectedDistrict?.name ?? 'District';
+    final hasForecast = forecast != null;
+    final category = forecast?.riskCategory ?? RiskCategory.unknown;
+    final badgeLabel = hasForecast ? category.label : _forecastPendingText;
+    final badgeColor = hasForecast ? _riskColor(category) : _grey;
+    final quarterInfo = forecast?.targetQuarter != null
+        ? 'Target ${forecast!.targetQuarterLabel()}'
+        : _forecastPendingText;
+    final scoreInfo = forecast?.riskScore != null
+        ? 'Risk score: ${forecast!.riskScore}/100'
+        : hasForecast
+            ? 'Risk score: $_unavailableText'
+            : 'Awaiting FastAPI forecast';
+
+    return _card([
+      Row(
+        children: [
+          Expanded(
+            child: _stack([
+              _text('ML Forecast Status', 15, _ink, FontWeight.bold),
               _text('$districtName • $quarterInfo • $scoreInfo', 12, _muted),
             ], 3),
           ),
-          _badge(category.label, color: _riskColor(category)),
+          _badge(badgeLabel, color: badgeColor),
         ],
       ),
     ]);
@@ -726,41 +796,131 @@ class _DashboardState extends State<AquaSenseDashboard> {
   Widget chart(bool rain) {
     final title = rain ? 'Rainfall Overview' : 'Groundwater Trends';
     if (rain) {
-      final rainHistory = _history
-          .where((h) => h.quarterStart != null && h.rainfallMm != null)
+      final allRain = _effectiveRainfallObservations
+          .where((r) => r.quarterStart != null)
           .toList();
+      final validRain = allRain.where((r) => r.reportedMm != null).toList();
+      final latestRain = _latestRainfallRecord;
+      final hasPartial = validRain.any((r) => r.hasIncompleteCoverage);
+
+      String? coverageSummary;
+      if (latestRain != null && latestRain.reportedMm != null) {
+        final mmStr = _formatNumber(latestRain.reportedMm!, decimals: 1);
+        if (latestRain.hasCoverageCounts) {
+          coverageSummary =
+              'Latest ${latestRain.quarterLabel()}: $mmStr mm '
+              '(${latestRain.reportingDays} of ${latestRain.quarterDays} days reported'
+              '${latestRain.hasIncompleteCoverage ? ' — incomplete coverage' : ''})';
+        } else {
+          coverageSummary = 'Latest ${latestRain.quarterLabel()}: $mmStr mm';
+        }
+      }
 
       return _card([
         Row(
           children: [
             Expanded(child: _title(title)),
             _badge(
-              rainHistory.isEmpty ? 'No Data' : '${rainHistory.length}Q',
-              color: rainHistory.isEmpty ? _grey : _sea,
+              validRain.isEmpty ? 'No Data' : '${validRain.length}Q',
+              color: validRain.isEmpty ? _grey : _sea,
             ),
           ],
         ),
-        _text('Quarterly rainfall measurements (mm)', 13, _muted),
-        if (rainHistory.isEmpty)
-          _emptyChartBox('No quarterly rainfall measurements available.')
+        _text(
+          'Observed quarterly rainfall (mm) • Missing quarters are never treated as zero',
+          13,
+          _muted,
+        ),
+        if (coverageSummary != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: (latestRain?.hasIncompleteCoverage == true
+                      ? _orange
+                      : _sea)
+                  .withAlpha(20),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  latestRain?.hasIncompleteCoverage == true
+                      ? Icons.warning_amber_rounded
+                      : Icons.water_drop_outlined,
+                  size: 16,
+                  color: latestRain?.hasIncompleteCoverage == true
+                      ? _orange
+                      : _sea,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _text(
+                    coverageSummary,
+                    12,
+                    _ink,
+                    FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (validRain.isEmpty)
+          _emptyChartBox('No observed rainfall measurements available.')
         else ...[
           Semantics(
             label:
-                'Quarterly rainfall across ${rainHistory.length} quarters for ${_selectedDistrict?.name ?? 'district'}',
+                'Observed rainfall across ${validRain.length} quarters for ${_selectedDistrict?.name ?? 'district'}',
             child: AspectRatio(
-              aspectRatio: 2.3,
+              aspectRatio: 2.2,
               child: CustomPaint(
-                painter: _RainfallPlot(rainHistory),
+                painter: _RainfallPlot(allRain),
               ),
             ),
           ),
           Wrap(
             alignment: WrapAlignment.center,
-            spacing: 18,
+            spacing: 16,
+            runSpacing: 4,
             children: [
-              _text('■ Quarterly rainfall', 12, _sea),
-              if (rainHistory.length >= 2) _text('┄ Period average', 12, _muted),
+              _text('■ Full coverage', 12, _sea),
+              if (hasPartial) _text('■ Incomplete coverage', 12, _orange),
+              if (validRain.length >= 2) _text('┄ Observed avg', 12, _muted),
             ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => details(
+                'Observed Rainfall Coverage',
+                _stack([
+                  for (final obs in validRain.reversed)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _stack([
+                            _text(
+                              '${obs.quarterLabel()} • ${_formatNumber(obs.reportedMm!, decimals: 1)} mm',
+                              14,
+                              _ink,
+                              FontWeight.w600,
+                            ),
+                            _text(
+                              obs.coverageLabel ?? 'Coverage days unavailable',
+                              12,
+                              obs.hasIncompleteCoverage ? _orange : _muted,
+                            ),
+                          ], 2),
+                        ),
+                        if (obs.hasIncompleteCoverage)
+                          _badge('Partial', color: _orange)
+                        else if (obs.hasCoverageCounts)
+                          _badge('Complete', color: _green),
+                      ],
+                    ),
+                ], 10),
+              ),
+              child: const Text('View coverage details'),
+            ),
           ),
         ],
       ]);
@@ -775,6 +935,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
 
     final hasData = depthHistory.isNotEmpty || predictedPoints.isNotEmpty;
     final totalQuarters = depthHistory.length + predictedPoints.length;
+    final hasGaps = _hasQuarterGaps(depthHistory);
 
     return _card([
       Row(
@@ -787,7 +948,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ],
       ),
       _text(
-        'Measured vs predicted quarterly depth (metres below ground)',
+        'Historical depth (m BGL) • Increasing depth means declining groundwater levels',
         13,
         _muted,
       ),
@@ -806,14 +967,28 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ),
         Wrap(
           alignment: WrapAlignment.center,
-          spacing: 18,
+          spacing: 16,
+          runSpacing: 4,
           children: [
-            if (depthHistory.isNotEmpty) _text('━ Historical', 12, _sea),
-            if (predictedPoints.isNotEmpty) _text('┄ Predicted', 12, _muted),
+            if (depthHistory.isNotEmpty) _text('━ Historical (m BGL)', 12, _sea),
+            if (hasGaps) _text('• Gaps = missing quarters', 12, _muted),
+            if (predictedPoints.isNotEmpty) _text('┄ Forecast', 12, _muted),
           ],
         ),
       ],
     ]);
+  }
+
+  bool _hasQuarterGaps(List<WaterHistory> history) {
+    if (history.length < 2) return false;
+    for (int i = 1; i < history.length; i++) {
+      final prev = ModelParsing.quarterIndex(history[i - 1].quarterStart);
+      final curr = ModelParsing.quarterIndex(history[i].quarterStart);
+      if (prev != null && curr != null && curr - prev > 1) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Widget _emptyChartBox(String detail) => Container(
@@ -831,56 +1006,76 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ], 4),
       );
 
-  Widget get regional => _card([
-        Row(
-          children: [
-            Expanded(child: _title('Regional Risk')),
-            if (tab != 3)
-              TextButton(onPressed: () => go(3), child: const Text('See all')),
-          ],
-        ),
-        if (_regionalRisks.isEmpty)
-          _text(_unavailableText, 13, _muted)
-        else
-          for (final item in _regionalRisks) ...[
-            const Divider(height: 6, color: _line),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _selectDistrict(item.district),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _stack([
-                        _text(item.district.displayLabel),
-                        _text(_regionalSubtitle(item), 12, _muted),
-                      ], 3),
+  Widget get regional {
+    final topFive = _regionalRisks.take(5).toList();
+    return _card([
+      Row(
+        children: [
+          Expanded(child: _title('Regional Groundwater Assessment')),
+          if (_regionalRisks.isNotEmpty)
+            TextButton(
+              onPressed: _openRegionalSeeAll,
+              child: const Text('See all'),
+            ),
+        ],
+      ),
+      _text(
+        'Top districts by groundwater extraction stage (%) • Tap to view details',
+        12,
+        _muted,
+      ),
+      if (topFive.isEmpty)
+        _text(_unavailableText, 13, _muted)
+      else
+        for (final item in topFive) ...[
+          const Divider(height: 6, color: _line),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _selectDistrict(item.district),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _stack([
+                      _text(
+                        item.district.displayLabel,
+                        14,
+                        item.district == _selectedDistrict ? _sea : _ink,
+                        item.district == _selectedDistrict
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                      _text(_regionalSubtitle(item), 12, _muted),
+                    ], 3),
+                  ),
+                  const SizedBox(width: 8),
+                  _badge(
+                    item.annualResource?.displayCategory ??
+                        item.extractionCategory.label,
+                    color: AquaSenseTheme.extractionColor(
+                      item.extractionCategory,
                     ),
-                    const SizedBox(width: 8),
-                    _badge(
-                      item.riskCategory.label,
-                      color: _riskColor(item.riskCategory),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          ],
-      ]);
+          ),
+        ],
+    ]);
+  }
 
   String _regionalSubtitle(RegionalRisk item) {
+    final stage = item.stageOfExtractionPct;
+    final year = item.annualResource?.referenceYear;
     final depth = item.latestHistory?.depthMBgl;
-    final rain = item.latestHistory?.rainfallMm;
-    final score = item.latestForecast?.riskScore;
+    final stageStr = stage != null
+        ? 'Extraction ${stage.toStringAsFixed(2)}%'
+        : 'Extraction N/A';
+    final yearStr = year != null ? 'Ref. $year' : null;
     final depthStr =
-        depth != null ? '${depth.toStringAsFixed(1)} mbgl' : 'Depth N/A';
-    final rainStr =
-        rain != null ? '${rain.toStringAsFixed(0)} mm rain' : 'Rain N/A';
-    if (score != null) {
-      return '$depthStr • $rainStr • Score $score';
-    }
-    return '$depthStr • $rainStr';
+        depth != null ? '${depth.toStringAsFixed(2)} m BGL' : 'Depth N/A';
+    return [stageStr, ?yearStr, depthStr].join(' • ');
   }
 
   Widget get insight {
@@ -888,30 +1083,33 @@ class _DashboardState extends State<AquaSenseDashboard> {
     final recommendation = forecast?.recommendation?.trim();
     final hasRecommendation =
         recommendation != null && recommendation.isNotEmpty;
+    final districtName = _selectedDistrict?.name ?? 'this district';
 
-    String summary;
-    if (hasRecommendation) {
+    final String summary;
+    if (forecast == null) {
+      summary =
+          '$_forecastPendingText for $districtName. Official historical groundwater and extraction assessments remain available while the FastAPI ML forecasting service is being integrated.';
+    } else if (hasRecommendation) {
       summary = recommendation;
-    } else if (_latestHistory != null || forecast != null) {
-      final districtName = _selectedDistrict?.name ?? 'This district';
-      final riskLabel = (forecast?.riskCategory ?? RiskCategory.unknown).label;
-      final depthStr = _latestHistory?.depthMBgl != null
-          ? '${_latestHistory!.depthMBgl!.toStringAsFixed(1)} m below ground'
+    } else {
+      final riskLabel = forecast.riskCategory.label;
+      final predStr = forecast.predictedDepthMBgl != null
+          ? '${forecast.predictedDepthMBgl!.toStringAsFixed(2)} m BGL'
           : _unavailableText;
       summary =
-          '$districtName latest depth: $depthStr. Current scarcity risk: $riskLabel.';
-    } else {
-      summary = _unavailableText;
+          '$districtName predicted depth (${forecast.targetQuarterLabel()}): $predStr. Scarcity risk: $riskLabel.';
     }
 
     return _card([
       Row(
         children: [
-          const Icon(Icons.psychology_outlined, color: _green),
+          const Icon(Icons.psychology_outlined, color: _sea),
           const SizedBox(width: 8),
-          Expanded(child: _title('Forecast Insights')),
+          Expanded(child: _title('ML Forecast Insights')),
           if ((forecast?.modelVersion ?? '').trim().isNotEmpty)
-            _text(forecast!.modelVersion!.trim(), 11, _muted),
+            _text(forecast!.modelVersion!.trim(), 11, _muted)
+          else if (forecast == null)
+            _badge(_forecastPendingText, color: _grey),
         ],
       ),
       _text(summary, 14, _muted),
@@ -920,31 +1118,35 @@ class _DashboardState extends State<AquaSenseDashboard> {
           style: FilledButton.styleFrom(backgroundColor: _ink),
           onPressed: () => go(2),
           icon: const Icon(Icons.arrow_forward),
-          label: const Text('View Detailed Analysis'),
+          label: const Text('Open Predictions'),
         ),
     ], border: const Color(0xff90d3ca));
   }
 
-  List<String> get _recommendationsList {
-    final raw = _latestForecast?.recommendation?.trim() ?? '';
-    if (raw.isEmpty) return const [];
-    final parts = raw
-        .split(RegExp(r'\n+|;\s*'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-    return parts.isEmpty ? [raw] : parts;
+  List<String> get _ruleBasedRecommendations {
+    return ConservationAdvisor.buildRecommendations(
+      districtName: _selectedDistrict?.name ?? 'District',
+      annualResource: _annualResource,
+      latestDepthRecord: _latestDepthRecord,
+      depthTrendPerYear: _depthTrendPerYear,
+      latestRainfall: _latestRainfallRecord,
+    );
   }
 
   Widget get actions {
-    final recs = _recommendationsList;
+    final recs = _ruleBasedRecommendations;
     return _card([
       Row(
         children: [
           const Icon(Icons.eco_outlined, color: _green),
           const SizedBox(width: 6),
-          Expanded(child: _title('Conservation Actions')),
-          TextButton(onPressed: () => go(3), child: const Text('Risk Map')),
+          Expanded(
+            child: _stack([
+              _title('Conservation Actions'),
+              _text('Rule-based recommendations', 12, _muted),
+            ], 2),
+          ),
+          TextButton(onPressed: () => go(3), child: const Text('Map')),
         ],
       ),
       if (recs.isEmpty)
@@ -966,15 +1168,48 @@ class _DashboardState extends State<AquaSenseDashboard> {
         leading: const CircleAvatar(child: Text('GU')),
         title: const Text('Guest User'),
         subtitle: Text(
-          '${_repository.isDemoMode ? 'Demo Data' : 'Live Data'} • ${_selectedDistrict?.displayLabel ?? _unavailableText}',
+          '$_modeLabel • ${_selectedDistrict?.displayLabel ?? _unavailableText}',
         ),
+      );
+
+  Widget get _settingsSheetContent => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return _stack([
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Demonstration Mode (Fallback)'),
+              subtitle: const Text(
+                'Off by default. Uses historical datasets (is_demo = false) when off, or demo records only (is_demo = true) when on.',
+              ),
+              value: _repository.isDemoMode,
+              activeThumbColor: _sea,
+              onChanged: (value) {
+                setSheetState(() {});
+                _toggleDemoMode(value);
+                Navigator.pop(ctx);
+              },
+            ),
+            const Divider(color: _line),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.location_on_outlined, color: _sea),
+              title: const Text('Selected District'),
+              subtitle: Text(_selectedDistrict?.displayLabel ?? _unavailableText),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.pop(ctx);
+                _openDistrictSearch();
+              },
+            ),
+          ], 8);
+        },
       );
 
   Widget get more => _card([
         for (final m in [
           (Icons.water_drop_outlined, 'Rainfall Analysis', 1),
-          (Icons.water, 'Water Consumption', 1),
-          (Icons.warning_amber, 'Risk Assessment', 3),
+          (Icons.water, 'Groundwater Monitoring', 1),
+          (Icons.warning_amber, 'Regional Groundwater Assessment', 3),
           (Icons.eco_outlined, 'Conservation Recommendations', 5),
           (Icons.analytics_outlined, 'Reports & Analytics', 6),
           (Icons.settings_outlined, 'Settings', 7),
@@ -994,150 +1229,43 @@ class _DashboardState extends State<AquaSenseDashboard> {
                 return;
               }
               if (m.$3 == 6) {
-                final latest = _latestHistory;
-                final forecast = _latestForecast;
-                final depthText = latest?.depthMBgl != null
-                    ? '${latest!.depthMBgl!.toStringAsFixed(1)} m below ground'
+                final depthRec = _latestDepthRecord;
+                final rainRec = _latestRainfallRecord;
+                final resource = _annualResource;
+                final depthText = depthRec?.depthMBgl != null
+                    ? '${depthRec!.depthMBgl!.toStringAsFixed(2)} m BGL (${depthRec.quarterLabel()})'
                     : _unavailableText;
-                final rainText = latest?.rainfallMm != null
-                    ? '${_formatNumber(latest!.rainfallMm!, decimals: 0)} mm'
+                final rainText = rainRec?.reportedMm != null
+                    ? '${_formatNumber(rainRec!.reportedMm!, decimals: 1)} mm (${rainRec.quarterLabel()})'
                     : _unavailableText;
-                final demandText = latest?.consumptionMld != null
-                    ? '${_formatNumber(latest!.consumptionMld!, decimals: 0)} ML/day'
+                final stageText = resource?.stageOfExtractionPct != null
+                    ? '${resource!.stageOfExtractionPct!.toStringAsFixed(2)}% (${resource.displayCategory}, Ref. ${resource.referenceYear ?? 'N/A'})'
                     : _unavailableText;
-                final riskText =
-                    (forecast?.riskCategory ?? RiskCategory.unknown).label;
-                final modeText =
-                    _repository.isDemoMode ? 'Demo Data' : 'Live Data';
+                final wellsText = _latestWellRecord?.wellCount != null
+                    ? '${_latestWellRecord!.wellCount} (${_latestWellRecord!.quarterLabel()})'
+                    : _unavailableText;
+                final forecastText = _latestForecast != null
+                    ? '${_latestForecast!.riskCategory.label} (${_latestForecast!.targetQuarterLabel()})'
+                    : _forecastPendingText;
 
                 details(
                   m.$2,
                   SelectableText(
-                    'AquaSense • $modeText • ${_selectedDistrict?.displayLabel ?? _unavailableText}\n'
-                    'Depth: $depthText\n'
-                    'Rainfall: $rainText\n'
-                    'Demand: $demandText\n'
-                    'Risk: $riskText',
+                    'AquaSense • $_modeLabel • ${_selectedDistrict?.displayLabel ?? _unavailableText}\n'
+                    'Latest Depth: $depthText\n'
+                    'Reported Rainfall: $rainText\n'
+                    'Extraction Stage: $stageText\n'
+                    'Monitoring Wells: $wellsText\n'
+                    'ML Forecast: $forecastText',
                   ),
                 );
                 return;
               }
-              details(
-                'Choose district',
-                _districts.isEmpty
-                    ? _text(_unavailableText, 14, _muted)
-                    : _stack([
-                        for (final district in _districts)
-                          ListTile(
-                            title: Text(district.displayLabel),
-                            selected: district == _selectedDistrict,
-                            onTap: () {
-                              _selectDistrict(district);
-                              Navigator.pop(context);
-                            },
-                          ),
-                      ]),
-              );
+              details('Settings', _settingsSheetContent);
             },
           ),
         profile,
       ]);
-
-  Widget get mapPanel {
-    final withCoords = _regionalRisks
-        .where(
-          (r) =>
-              r.district.latitude != null && r.district.longitude != null,
-        )
-        .toList();
-    final withoutCoords = _regionalRisks
-        .where(
-          (r) =>
-              r.district.latitude == null || r.district.longitude == null,
-        )
-        .toList();
-
-    return _card([
-      _title('Regional overview'),
-      _text(
-        'Database coordinates • Tap a district to inspect',
-        12,
-        _muted,
-      ),
-      if (_regionalRisks.isEmpty)
-        _emptyChartBox('No regional district records available.')
-      else ...[
-        if (withCoords.isNotEmpty)
-          Container(
-            height: 218,
-            decoration: BoxDecoration(
-              color: const Color(0xffe6f6f4),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Stack(
-              children: _buildCoordinateMarkers(withCoords),
-            ),
-          ),
-        if (withoutCoords.isNotEmpty)
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final item in withoutCoords)
-                ActionChip(
-                  avatar: Icon(
-                    Icons.place,
-                    color: _riskColor(item.riskCategory),
-                  ),
-                  label: Text(item.district.name),
-                  onPressed: () {
-                    _selectDistrict(item.district);
-                    go(0);
-                  },
-                ),
-            ],
-          ),
-      ],
-    ]);
-  }
-
-  List<Widget> _buildCoordinateMarkers(List<RegionalRisk> items) {
-    final lats = items.map((e) => e.district.latitude!).toList();
-    final lngs = items.map((e) => e.district.longitude!).toList();
-    final minLat = lats.reduce(math.min);
-    final maxLat = lats.reduce(math.max);
-    final minLng = lngs.reduce(math.min);
-    final maxLng = lngs.reduce(math.max);
-    final latSpan = maxLat - minLat;
-    final lngSpan = maxLng - minLng;
-
-    return [
-      for (final item in items)
-        Align(
-          alignment: Alignment(
-            lngSpan == 0
-                ? 0
-                : (((item.district.longitude! - minLng) / lngSpan) * 1.4 - 0.7)
-                    .clamp(-0.8, 0.8),
-            latSpan == 0
-                ? 0
-                : (0.7 - ((item.district.latitude! - minLat) / latSpan) * 1.4)
-                    .clamp(-0.8, 0.8),
-          ),
-          child: ActionChip(
-            avatar: Icon(
-              Icons.place,
-              color: _riskColor(item.riskCategory),
-            ),
-            label: Text(item.district.name),
-            onPressed: () {
-              _selectDistrict(item.district);
-              go(0);
-            },
-          ),
-        ),
-    ];
-  }
 
   Widget _errorCard(String message, VoidCallback onRetry) => _card([
         Row(
@@ -1182,238 +1310,61 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ),
       ]);
 
-  Widget _buildV1PredictionCard() {
-    final derivedSeason = _seasonForMonth(_v1TargetMonth);
-    final districtLabel = _selectedDistrict?.displayLabel ?? 'No district selected';
-
-    InputDecoration inputDecoration({
-      required String label,
-      String? hint,
-      required IconData icon,
-    }) =>
-        InputDecoration(
-          labelText: label,
-          hintText: hint,
-          prefixIcon: Icon(icon, color: _sea),
-          filled: true,
-          fillColor: const Color(0xfff8fafc),
-          border: OutlineInputBorder(
-            borderSide: const BorderSide(color: _line),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderSide: const BorderSide(color: _line),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderSide: const BorderSide(color: _sea, width: 1.5),
-            borderRadius: BorderRadius.circular(10),
-          ),
-        );
-
-    return _card([
-      Row(
-        children: [
-          Expanded(child: _title('Groundwater Level Forecast')),
-          _badge('AI Model Estimate — V1', color: _sea),
-        ],
-      ),
-      _text(
-        'Enter the most recent observed groundwater depth and observation gap to estimate groundwater level (m bgl).',
-        13,
-        _muted,
-      ),
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: const Color(0xfff8fafc),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: _line),
-        ),
-        child: Row(
+  Widget _loadingSkeleton() => _stack([
+        _skeletonBox(height: 72),
+        Row(
           children: [
-            const Icon(Icons.location_city_outlined, size: 18, color: _sea),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _text('Selected district: $districtLabel', 13, _ink, FontWeight.w600),
-            ),
+            Expanded(child: _skeletonBox(height: 108)),
+            const SizedBox(width: 12),
+            Expanded(child: _skeletonBox(height: 108)),
           ],
         ),
-      ),
-      Form(
-        key: _v1FormKey,
-        child: _stack([
-          DropdownButtonFormField<int>(
-            initialValue: _v1TargetMonth,
-            isExpanded: true,
-            decoration: inputDecoration(
-              label: 'Target month',
-              icon: Icons.calendar_month_outlined,
-            ),
-            items: [
-              for (int m = 1; m <= 12; m++)
-                DropdownMenuItem<int>(
-                  value: m,
-                  child: Text('${_monthNames[m - 1]} ($m)'),
-                ),
-            ],
-            onChanged: _isV1Predicting
-                ? null
-                : (month) {
-                    if (month != null) {
-                      setState(() => _v1TargetMonth = month);
-                    }
-                  },
-          ),
-          Row(
-            children: [
-              const Icon(Icons.wb_sunny_outlined, size: 16, color: _muted),
-              const SizedBox(width: 6),
-              _text('Derived season: $derivedSeason', 12, _muted, FontWeight.w600),
-            ],
-          ),
-          TextFormField(
-            controller: _v1PrevLevelController,
-            enabled: !_isV1Predicting,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: inputDecoration(
-              label: 'Previous groundwater reading (m bgl)',
-              hint: 'e.g. 7.65',
-              icon: Icons.water_outlined,
-            ),
-            validator: (value) {
-              final raw = (value ?? '').trim();
-              if (raw.isEmpty) {
-                return 'Enter the previous groundwater reading (m bgl).';
-              }
-              final parsed = double.tryParse(raw);
-              if (parsed == null || !parsed.isFinite) {
-                return 'Enter a valid numeric reading.';
-              }
-              if (parsed < 0) {
-                return 'Reading cannot be negative.';
-              }
-              return null;
-            },
-          ),
-          TextFormField(
-            controller: _v1MonthsGapController,
-            enabled: !_isV1Predicting,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: inputDecoration(
-              label: 'Months since previous reading',
-              hint: 'e.g. 2',
-              icon: Icons.schedule_outlined,
-            ),
-            validator: (value) {
-              final raw = (value ?? '').trim();
-              if (raw.isEmpty) {
-                return 'Enter months since previous reading.';
-              }
-              final parsed = double.tryParse(raw);
-              if (parsed == null || !parsed.isFinite) {
-                return 'Enter a valid number of months.';
-              }
-              if (parsed <= 0) {
-                return 'Months since previous reading must be greater than 0.';
-              }
-              return null;
-            },
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: _sea,
-              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+        Row(
+          children: [
+            Expanded(child: _skeletonBox(height: 108)),
+            const SizedBox(width: 12),
+            Expanded(child: _skeletonBox(height: 108)),
+          ],
+        ),
+        _skeletonBox(height: 210),
+        _skeletonBox(height: 180),
+      ], 12);
+
+  Widget _skeletonBox({required double height}) => Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _line),
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 12,
+              width: 120,
+              decoration: BoxDecoration(
+                color: _line,
+                borderRadius: BorderRadius.circular(6),
               ),
             ),
-            onPressed: _isV1Predicting ? null : _submitV1Prediction,
-            icon: _isV1Predicting
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.auto_graph_outlined),
-            label: Text(_isV1Predicting ? 'Predicting...' : 'Predict Groundwater Level'),
-          ),
-        ], 10),
-      ),
-      if (_v1PredictionError != null && !_isV1Predicting)
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: _red.withAlpha(18),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _red.withAlpha(80)),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.error_outline, size: 18, color: _red),
-              const SizedBox(width: 8),
-              Expanded(child: _text(_v1PredictionError!, 13, _red)),
-            ],
-          ),
-        ),
-      if (_v1PredictedLevelMBgl != null &&
-          !_isV1Predicting &&
-          _v1PredictionError == null)
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: _light.withAlpha(90),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _sea.withAlpha(90)),
-          ),
-          child: _stack([
-            Row(
-              children: [
-                const Icon(Icons.insights_outlined, size: 18, color: _sea),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _text(
-                    'AI Model Estimate — V1',
-                    13,
-                    _sea,
-                    FontWeight.bold,
-                  ),
+            if (height >= 70) ...[
+              const SizedBox(height: 10),
+              Container(
+                height: 18,
+                width: 80,
+                decoration: BoxDecoration(
+                  color: _line.withAlpha(180),
+                  borderRadius: BorderRadius.circular(6),
                 ),
-                _badge('Model V1', color: _sea),
-              ],
-            ),
-            _text(
-              '${_v1PredictedLevelMBgl!.toStringAsFixed(2)} m bgl',
-              24,
-              _ink,
-              FontWeight.bold,
-            ),
-            _text(
-              'Predicted groundwater level in metres below ground level (m bgl)',
-              12,
-              _muted,
-            ),
-            _text(
-              'District: ${_v1PredictionDistrict ?? districtLabel}',
-              13,
-              _ink,
-              FontWeight.w600,
-            ),
-            _text(
-              'Model version: V1'
-              '${_v1PredictionMonth != null ? ' • ${_monthNames[_v1PredictionMonth! - 1]}' : ''}'
-              '${_v1PredictionSeason != null ? ' ($_v1PredictionSeason)' : ''}',
-              12,
-              _muted,
-            ),
-          ], 6),
+              ),
+            ],
+          ],
         ),
-    ]);
-  }
+      );
 
   Widget _projectedDepthCard() {
     final validForecasts = _forecastHistory
@@ -1421,16 +1372,26 @@ class _DashboardState extends State<AquaSenseDashboard> {
         .toList();
 
     return _card([
-      _title('Projected depth'),
+      Row(
+        children: [
+          Expanded(child: _title('Projected Depth (ML Forecast)')),
+          if (validForecasts.isEmpty)
+            _badge(_forecastPendingText, color: _grey),
+        ],
+      ),
       if (validForecasts.isEmpty)
-        _text(_unavailableText, 14, _muted)
+        _text(
+          '$_forecastPendingText — FastAPI ML forecast records will display here once published for this district.',
+          14,
+          _muted,
+        )
       else ...[
         for (final f in validForecasts)
           Row(
             children: [
               Expanded(
                 child: _text(
-                  '${f.targetQuarterLabel()}   ${f.predictedDepthMBgl!.toStringAsFixed(1)} m below ground',
+                  '${f.targetQuarterLabel()}   ${f.predictedDepthMBgl!.toStringAsFixed(2)} m BGL',
                 ),
               ),
               _badge(
@@ -1458,9 +1419,12 @@ class _DashboardState extends State<AquaSenseDashboard> {
   List<Widget> _buildBodyContent() {
     if (_isInitialLoading) {
       return [
-        const SizedBox(height: 64),
-        const Center(child: CircularProgressIndicator()),
-        Center(child: _text('Loading districts and groundwater data...', 14, _muted)),
+        const LinearProgressIndicator(
+          minHeight: 3,
+          color: _sea,
+          backgroundColor: _light,
+        ),
+        _loadingSkeleton(),
       ];
     }
 
@@ -1496,23 +1460,21 @@ class _DashboardState extends State<AquaSenseDashboard> {
       else ...[
         if (tab == 0) ...[
           metrics,
-          risk,
+          extractionAssessment,
           chart(false),
           chart(true),
           regional,
-          insight,
           actions,
         ],
         if (tab == 1) ...[chart(true), metrics, chart(false)],
         if (tab == 2) ...[
           _buildV1PredictionCard(),
           risk,
-          chart(false),
-          insight,
           _projectedDepthCard(),
+          insight,
+          chart(false),
           actions,
         ],
-        if (tab == 3) ...[mapPanel, risk, regional],
       ],
     ];
   }
@@ -1541,7 +1503,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
           seedColor: _sea,
           brightness: Brightness.light,
         ),
-        scaffoldBackgroundColor: const Color(0xfff4f8fb),
+        scaffoldBackgroundColor: AquaSenseTheme.background,
         dividerColor: _line,
       ),
       child: Scaffold(
@@ -1568,12 +1530,14 @@ class _DashboardState extends State<AquaSenseDashboard> {
               icon: const Icon(Icons.refresh),
             ),
             IconButton(
-              tooltip: 'View notifications',
+              tooltip: 'View status',
               onPressed: () {
                 setState(() => unread = false);
                 details(
-                  _repository.isDemoMode ? 'Demo Risk Alert' : 'Risk Alert',
-                  risk,
+                  _repository.isDemoMode
+                      ? 'Demo Assessment Status'
+                      : 'District Assessment Status',
+                  _stack([extractionAssessment, risk], 12),
                 );
               },
               icon: Badge(
@@ -1594,7 +1558,16 @@ class _DashboardState extends State<AquaSenseDashboard> {
           ],
         ),
         body: SafeArea(
-          child: RefreshIndicator(
+          child: tab == 3 && !_isInitialLoading && _initialError == null && _districts.isNotEmpty
+              ? AquaDistrictMap(
+                  rows: _regionalRisks,
+                  mode: _modeLabel,
+                  onAnalytics: (district) {
+                    _selectDistrict(district);
+                    go(0);
+                  },
+                )
+              : RefreshIndicator(
             onRefresh: _onRefresh,
             color: _sea,
             child: SingleChildScrollView(
@@ -1619,15 +1592,12 @@ class _DashboardState extends State<AquaSenseDashboard> {
                             FontWeight.bold,
                           ),
                         ),
-                        _badge(
-                          _repository.isDemoMode ? 'Demo Data' : 'Live Data',
-                          color: _repository.isDemoMode ? _sea : _green,
-                        ),
+                        _badge(_modeLabel, color: _modeColor),
                       ],
                     ),
                     if (tab == 0)
                       _text(
-                        'Your groundwater intelligence overview.',
+                        'Maharashtra groundwater intelligence overview.',
                         14,
                         _muted,
                       ),
@@ -1655,15 +1625,28 @@ class _DashboardState extends State<AquaSenseDashboard> {
 }
 
 class _RainfallPlot extends CustomPainter {
-  final List<WaterHistory> history;
-  const _RainfallPlot(this.history);
+  final List<RainfallObserved> observations;
+  const _RainfallPlot(this.observations);
 
   @override
-  bool shouldRepaint(_RainfallPlot old) => old.history != history;
+  bool shouldRepaint(_RainfallPlot old) => old.observations != observations;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (history.isEmpty) return;
+    final withQuarter = observations
+        .where((e) => e.quarterStart != null && e.reportedMm != null)
+        .toList();
+    if (withQuarter.isEmpty) return;
+
+    final minQ = ModelParsing.quarterIndex(withQuarter.first.quarterStart)!;
+    final maxQ = ModelParsing.quarterIndex(withQuarter.last.quarterStart)!;
+    final totalSlots = math.max(1, maxQ - minQ + 1);
+
+    final byQuarterIndex = <int, RainfallObserved>{
+      for (final obs in withQuarter)
+        ModelParsing.quarterIndex(obs.quarterStart)!: obs,
+    };
+
     final w = size.width;
     final h = size.height - 22;
     final pen = Paint()..color = _line;
@@ -1680,27 +1663,36 @@ class _RainfallPlot extends CustomPainter {
       t.dispose();
     }
 
-    final values = history.map((e) => e.rainfallMm ?? 0).toList();
+    final values = withQuarter.map((e) => e.reportedMm!).toList();
     final maxVal = math.max(values.reduce(math.max), 1.0);
-    final labelStep = history.length > 8 ? (history.length / 6).ceil() : 1;
-    final barWidth = math.min(20.0, (w / history.length) * 0.45);
+    final labelStep = totalSlots > 8 ? (totalSlots / 6).ceil() : 1;
+    final barWidth = math.min(20.0, math.max(4.0, (w / totalSlots) * 0.55));
 
-    for (int i = 0; i < history.length; i++) {
-      final x = w * (i + 0.5) / history.length;
-      final barHeight = (h - 10) * (values[i] / maxVal);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
+    for (int slot = 0; slot < totalSlots; slot++) {
+      final qIdx = minQ + slot;
+      final obs = byQuarterIndex[qIdx];
+      final x = w * (slot + 0.5) / totalSlots;
+
+      if (obs != null && obs.reportedMm != null) {
+        final barHeight = (h - 10) * (obs.reportedMm! / maxVal);
+        final isPartial = obs.hasIncompleteCoverage;
+        final rect = RRect.fromRectAndRadius(
           Rect.fromLTWH(x - barWidth / 2, h - barHeight, barWidth, barHeight),
           const Radius.circular(3),
-        ),
-        pen..color = _sea,
-      );
-      if (i % labelStep == 0 || i == history.length - 1) {
-        drawLabel(
-          history[i].quarterLabel(shortYear: true),
-          x,
-          h + 12,
         );
+        canvas.drawRRect(
+          rect,
+          pen
+            ..style = PaintingStyle.fill
+            ..color = isPartial ? _orange.withAlpha(200) : _sea,
+        );
+      }
+
+      if (slot % labelStep == 0 || slot == totalSlots - 1) {
+        final year = qIdx ~/ 4;
+        final quarter = (qIdx % 4) + 1;
+        final yy = (year % 100).toString().padLeft(2, '0');
+        drawLabel("Q$quarter '$yy", x, h + 12);
       }
     }
 
@@ -1708,6 +1700,7 @@ class _RainfallPlot extends CustomPainter {
       final mean = values.reduce((a, b) => a + b) / values.length;
       final avgY = h - ((h - 10) * (mean / maxVal));
       pen
+        ..style = PaintingStyle.stroke
         ..color = _muted
         ..strokeWidth = 1.4;
       const dashCount = 16;
@@ -1722,6 +1715,7 @@ class _RainfallPlot extends CustomPainter {
       Offset(0, h),
       Offset(w, h),
       pen
+        ..style = PaintingStyle.stroke
         ..color = _line
         ..strokeWidth = 1,
     );
@@ -1740,22 +1734,35 @@ class _GroundwaterPlot extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final points = <({String label, double depth, bool isPredicted})>[
+    final points = <({
+      String label,
+      double depth,
+      bool isPredicted,
+      int quarterIdx,
+    })>[
       for (final h in history)
-        (
-          label: h.quarterLabel(shortYear: true),
-          depth: h.depthMBgl!,
-          isPredicted: false,
-        ),
+        if (h.quarterStart != null && h.depthMBgl != null)
+          (
+            label: h.quarterLabel(shortYear: true),
+            depth: h.depthMBgl!,
+            isPredicted: false,
+            quarterIdx: ModelParsing.quarterIndex(h.quarterStart)!,
+          ),
       for (final f in forecasts)
-        (
-          label: '${f.targetQuarterLabel(shortYear: true)}*',
-          depth: f.predictedDepthMBgl!,
-          isPredicted: true,
-        ),
+        if (f.targetQuarter != null && f.predictedDepthMBgl != null)
+          (
+            label: '${f.targetQuarterLabel(shortYear: true)}*',
+            depth: f.predictedDepthMBgl!,
+            isPredicted: true,
+            quarterIdx: ModelParsing.quarterIndex(f.targetQuarter)!,
+          ),
     ];
 
     if (points.isEmpty) return;
+
+    final minQuarterIdx = points.map((p) => p.quarterIdx).reduce(math.min);
+    final maxQuarterIdx = points.map((p) => p.quarterIdx).reduce(math.max);
+    final quarterSpan = math.max(1, maxQuarterIdx - minQuarterIdx);
 
     final w = size.width;
     final h = size.height - 22;
@@ -1780,9 +1787,9 @@ class _GroundwaterPlot extends CustomPainter {
     final bottom = math.max((maxDepth + 0.5).ceilToDouble(), top + 2.0);
     final span = bottom - top;
 
-    double xFor(int i) {
-      if (points.length == 1) return (36 + w - 14) / 2;
-      return 36 + (w - 50) * i / (points.length - 1);
+    double xForQuarter(int qIdx) {
+      if (minQuarterIdx == maxQuarterIdx) return (36 + w - 14) / 2;
+      return 36 + (w - 50) * (qIdx - minQuarterIdx) / quarterSpan;
     }
 
     double yFor(double depth) => 8 + (h - 10) * (depth - top) / span;
@@ -1790,7 +1797,7 @@ class _GroundwaterPlot extends CustomPainter {
     final firstPredictedIndex = points.indexWhere((p) => p.isPredicted);
     if (firstPredictedIndex != -1) {
       final bandStart = firstPredictedIndex > 0
-          ? xFor(firstPredictedIndex - 1)
+          ? xForQuarter(points[firstPredictedIndex - 1].quarterIdx)
           : 30.0;
       canvas.drawRect(
         Rect.fromLTRB(bandStart, 0, w, h),
@@ -1812,19 +1819,30 @@ class _GroundwaterPlot extends CustomPainter {
       );
     }
 
-    Offset pointOffset(int i) => Offset(xFor(i), yFor(points[i].depth));
+    Offset pointOffset(int i) =>
+        Offset(xForQuarter(points[i].quarterIdx), yFor(points[i].depth));
 
     final labelStep = points.length > 7 ? (points.length / 5).ceil() : 1;
 
     for (int i = 0; i < points.length; i++) {
       if (i % labelStep == 0 || i == points.length - 1) {
-        drawLabel(points[i].label, xFor(i), h + 12);
+        drawLabel(points[i].label, xForQuarter(points[i].quarterIdx), h + 12);
       }
       if (i == 0) continue;
 
+      final prev = points[i - 1];
+      final curr = points[i];
+
+      // Preserve gaps between missing historical measurements.
+      if (!curr.isPredicted &&
+          !prev.isPredicted &&
+          curr.quarterIdx - prev.quarterIdx > 1) {
+        continue;
+      }
+
       final a = pointOffset(i - 1);
       final b = pointOffset(i);
-      final isPredictedSegment = points[i].isPredicted;
+      final isPredictedSegment = curr.isPredicted;
 
       pen
         ..strokeWidth = 2.5

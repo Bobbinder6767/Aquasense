@@ -1,3 +1,5 @@
+import 'model_parsing.dart';
+
 /// Represents a district record from the `districts` table.
 class District {
   final String districtId;
@@ -19,8 +21,8 @@ class District {
       districtId: (json['district_id'] ?? '').toString(),
       name: (json['name'] ?? 'Unknown District').toString(),
       state: json['state']?.toString(),
-      latitude: _toDouble(json['latitude']),
-      longitude: _toDouble(json['longitude']),
+      latitude: ModelParsing.toDouble(json['latitude']),
+      longitude: ModelParsing.toDouble(json['longitude']),
     );
   }
 
@@ -28,12 +30,6 @@ class District {
   String get displayLabel {
     final trimmedState = state?.trim() ?? '';
     return trimmedState.isEmpty ? name : '$name, $trimmedState';
-  }
-
-  static double? _toDouble(dynamic value) {
-    if (value == null) return null;
-    if (value is num) return value.toDouble();
-    return double.tryParse(value.toString());
   }
 
   @override

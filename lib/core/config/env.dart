@@ -7,15 +7,12 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 class EnvConfig {
   EnvConfig._();
 
-  /// Centralized demonstration mode toggle.
+  /// Centralized default demonstration mode toggle.
   ///
-  /// Defaults to `false` so live non-demo records (`is_demo = false`) are
-  /// queried unless `IS_DEMO_MODE=true` is explicitly configured in `.env`.
-  /// Never mix demo and real records.
-  static bool get isDemoMode {
-    final raw = _readEnv('IS_DEMO_MODE').toLowerCase();
-    return raw == 'true' || raw == '1';
-  }
+  /// Defaults to `false` so AquaSense queries real historical observations
+  /// (`is_demo = false`). Demo mode remains available as an explicit fallback
+  /// via Settings and never mixes demo and real records.
+  static const bool isDemoMode = false;
 
   /// Supabase project URL from `.env`.
   static String get supabaseUrl => _readEnv('SUPABASE_URL');
