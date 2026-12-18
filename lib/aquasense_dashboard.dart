@@ -8,7 +8,9 @@ import 'models/annual_resource_model.dart';
 import 'models/district_model.dart';
 import 'models/forecast_model.dart';
 import 'models/model_parsing.dart';
+import 'models/pdf_report_models.dart';
 import 'models/rainfall_observed_model.dart';
+import 'widgets/pdf_report_screen.dart';
 import 'widgets/what_if_screen.dart';
 import 'widgets/scarcity_screen.dart';
 import 'models/water_history_model.dart';
@@ -1483,6 +1485,35 @@ class _DashboardState extends State<AquaSenseDashboard> {
         },
       );
 
+  void _openPdfReports({int initialTabIndex = 0}) {
+    final v1Snapshot =
+        (_v1PredictedLevelMBgl != null && _v1PredictionDistrict != null)
+            ? V1PredictionSnapshot(
+                predictedLevelMBgl: _v1PredictedLevelMBgl!,
+                districtLabel: _v1PredictionDistrict!,
+                month: _v1PredictionMonth,
+                season: _v1PredictionSeason,
+              )
+            : null;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfReportScreen(
+          repository: _repository,
+          districts: _districts,
+          userScope: _currentUser?.id ?? 'guest',
+          initialDistrict: _selectedDistrict,
+          initialHistory: _history,
+          initialRainfall: _effectiveRainfallObservations,
+          initialAnnualResource: _annualResource,
+          initialForecasts: _forecastHistory,
+          regionalRisks: _regionalRisks,
+          activeV1Prediction: v1Snapshot,
+          initialTabIndex: initialTabIndex,
+        ),
+      ),
+    );
+  }
+
   Widget get more => _card([
         ScarcityLauncher(rows: _regionalRisks, demo: _repository.isDemoMode),
         WhatIfLauncher(
@@ -1548,6 +1579,22 @@ class _DashboardState extends State<AquaSenseDashboard> {
               details('Settings', _settingsSheetContent);
             },
           ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.picture_as_pdf_outlined, color: _sea),
+          title: const Text('PDF Reports'),
+          subtitle: const Text('Generate & preview district groundwater report'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _districts.isEmpty ? null : () => _openPdfReports(),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.folder_copy_outlined, color: _sea),
+          title: const Text('My Reports'),
+          subtitle: const Text('View, download, share & reopen saved PDFs'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _openPdfReports(initialTabIndex: 1),
+        ),
         profile,
       ]);
 

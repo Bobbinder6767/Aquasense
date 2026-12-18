@@ -792,7 +792,7 @@ void main() {
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Settings'));
-await tester.tap(find.text('Settings'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
     expect(find.text('Demonstration Mode (Fallback)'), findsOneWidget);

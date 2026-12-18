@@ -53,6 +53,11 @@ dependencies:
   url_launcher: ^6.3.3
   video_player: ^2.14.1
   google_sign_in: ^7.2.0
+  path_provider: ^2.1.7
+  file_picker: ^13.6.3
+  open_filex: ^5.0.0
+  share_plus: ^13.3.1
+  web: ^1.1.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
