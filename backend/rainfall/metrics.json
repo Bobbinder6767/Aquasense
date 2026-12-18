@@ -1,0 +1,88 @@
+{
+  "selection": "lowest 2016-19 MAE",
+  "selected": "seasonal_median",
+  "validation": {
+    "seasonal_mean": {
+      "mae_mm": 85.43,
+      "rmse_mm": 166.3,
+      "mae_by_quarter_mm": [
+        14.62,
+        49.6,
+        227.59,
+        49.9
+      ]
+    },
+    "seasonal_median": {
+      "mae_mm": 83.15,
+      "rmse_mm": 162.09,
+      "mae_by_quarter_mm": [
+        9.16,
+        51.38,
+        221.73,
+        50.31
+      ]
+    },
+    "ridge": {
+      "mae_mm": 86.93,
+      "rmse_mm": 150.96,
+      "mae_by_quarter_mm": [
+        21.49,
+        56.31,
+        222.55,
+        47.35
+      ]
+    },
+    "forest": {
+      "mae_mm": 108.14,
+      "rmse_mm": 194.31,
+      "mae_by_quarter_mm": [
+        17.08,
+        95.32,
+        250.59,
+        69.57
+      ]
+    }
+  },
+  "test_2021_25": {
+    "seasonal_mean": {
+      "mae_mm": 91.79,
+      "rmse_mm": 155.61,
+      "mae_by_quarter_mm": [
+        14.63,
+        113.17,
+        200.09,
+        39.29
+      ]
+    },
+    "seasonal_median": {
+      "mae_mm": 92.32,
+      "rmse_mm": 155.85,
+      "mae_by_quarter_mm": [
+        10.52,
+        116.18,
+        198.73,
+        43.83
+      ]
+    },
+    "ridge": {
+      "mae_mm": 87.77,
+      "rmse_mm": 145.68,
+      "mae_by_quarter_mm": [
+        15.92,
+        138.02,
+        158.01,
+        39.12
+      ]
+    },
+    "forest": {
+      "mae_mm": 96.26,
+      "rmse_mm": 158.55,
+      "mae_by_quarter_mm": [
+        15.63,
+        132.61,
+        197.28,
+        39.52
+      ]
+    }
+  }
+}

@@ -9,6 +9,9 @@ from backend.ml.model.predict_v1 import (
     load_v1_calibration,
     predict_groundwater_level_with_interval,
 )
+from backend.rainfall.predict import load_assets as load_rainfall_assets
+from backend.rainfall.router import router as rainfall_router
+
 
 
 @asynccontextmanager
@@ -20,6 +23,8 @@ async def lifespan(app: FastAPI):
         app.state.calibration = load_v1_calibration()
     except FileNotFoundError:
         app.state.calibration = None
+    load_rainfall_assets()
+
     yield
 
 
@@ -39,6 +44,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(rainfall_router)
 
 
 class PredictionRequest(BaseModel):

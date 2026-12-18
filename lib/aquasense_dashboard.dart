@@ -12,6 +12,7 @@ import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
 import 'services/conservation_advisor.dart';
 import 'services/groundwater_api_service.dart';
+import 'widgets/rainfall_outlook.dart';
 import 'widgets/regional_assessment_screen.dart';
 import 'widgets/aquasense_district_map.dart';
 
@@ -123,6 +124,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
   final ScrollController scroll = ScrollController();
 
   int tab = 0;
+  int _predictionSubTab = 0; // 0 = Groundwater, 1 = Rainfall
   bool unread = true;
 
   bool _isInitialLoading = true;
@@ -1468,6 +1470,56 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ),
       );
 
+  Widget _buildPredictionSubTabBar() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _line),
+      ),
+      child: SegmentedButton<int>(
+        segments: const [
+          ButtonSegment<int>(
+            value: 0,
+            icon: Icon(Icons.water_drop_outlined, size: 18),
+            label: Text('Groundwater'),
+          ),
+          ButtonSegment<int>(
+            value: 1,
+            icon: Icon(Icons.cloudy_snowing, size: 18),
+            label: Text('Rainfall'),
+          ),
+        ],
+        selected: {_predictionSubTab},
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return _sea;
+            }
+            return Colors.transparent;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return Colors.white;
+            }
+            return _ink;
+          }),
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+          ),
+        ),
+        onSelectionChanged: (selection) {
+          if (selection.isNotEmpty) {
+            setState(() => _predictionSubTab = selection.first);
+          }
+        },
+      ),
+    );
+  }
+
   Widget _buildV1PredictionCard() {
     final derivedSeason = _seasonForMonth(_v1TargetMonth);
     final districtLabel = _selectedDistrict?.displayLabel ?? 'No district selected';
@@ -1784,6 +1836,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
 
     return [
       region,
+      if (tab == 2) _buildPredictionSubTabBar(),
       if (_isDistrictLoading)
         const LinearProgressIndicator(
           minHeight: 3,
@@ -1809,7 +1862,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
           actions,
         ],
         if (tab == 1) ...[chart(true), metrics, chart(false)],
-        if (tab == 2) ...[
+        if (tab == 2 && _predictionSubTab == 0) ...[
           _buildV1PredictionCard(),
           risk,
           _projectedDepthCard(),
@@ -1817,6 +1870,13 @@ class _DashboardState extends State<AquaSenseDashboard> {
           chart(false),
           actions,
         ],
+        if (tab == 2 && _predictionSubTab == 1 && _selectedDistrict != null)
+          RainfallOutlook(
+            key: ValueKey(_selectedDistrict!.districtId),
+            district: _selectedDistrict!,
+            allDistricts: _districts,
+            onSelectDistrict: _selectDistrict,
+          ),
       ],
     ];
   }
