@@ -12,6 +12,7 @@ import 'models/pdf_report_models.dart';
 import 'models/rainfall_observed_model.dart';
 import 'widgets/pdf_report_screen.dart';
 import 'widgets/what_if_screen.dart';
+import 'widgets/personal_plan.dart';
 import 'widgets/scarcity_screen.dart';
 import 'device/annual.dart';
 import 'models/water_history_model.dart';
@@ -1267,6 +1268,28 @@ class _DashboardState extends State<AquaSenseDashboard> {
     );
   }
 
+  final _planSession = PlanSession();
+
+  void _openPlan() {
+    final district = _selectedDistrict;
+    if (district == null || _isDistrictLoading || _districtError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select a district and wait for its data to load.')),
+      );
+      return;
+    }
+    Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => PersonalPlan(
+        session: _planSession,
+        user: _currentUser?.id ?? 'guest',
+        district: district,
+        history: _history,
+        resource: _annualResource,
+        demo: _repository.isDemoMode,
+      ),
+    ));
+  }
+
   Widget get actions {
     final recs = _ruleBasedRecommendations;
     return _card([
@@ -1282,6 +1305,11 @@ class _DashboardState extends State<AquaSenseDashboard> {
           ),
           TextButton(onPressed: () => go(2), child: const Text('Map')),
         ],
+      ),
+      FilledButton.icon(
+        onPressed: _openPlan,
+        icon: const Icon(Icons.tune_rounded),
+        label: const Text('Personalize my plan'),
       ),
       if (recs.isEmpty)
         _text(_unavailableText, 14, _muted)
@@ -1540,7 +1568,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
                 return;
               }
               if (m.$3 == 5) {
-                details(m.$2, actions);
+                _openPlan();
                 return;
               }
               if (m.$3 == 6) {
