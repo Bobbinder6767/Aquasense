@@ -8,6 +8,7 @@ import 'models/district_model.dart';
 import 'models/forecast_model.dart';
 import 'models/model_parsing.dart';
 import 'models/rainfall_observed_model.dart';
+import 'widgets/what_if_screen.dart';
 import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
 import 'services/conservation_advisor.dart';
@@ -1310,6 +1311,11 @@ class _DashboardState extends State<AquaSenseDashboard> {
       );
 
   Widget get more => _card([
+        WhatIfLauncher(
+          rows: _regionalRisks,
+          selectedId: _selectedDistrict?.districtId,
+          demo: _repository.isDemoMode,
+        ),
         for (final m in [
           (Icons.water_drop_outlined, 'Rainfall Analysis', 1),
           (Icons.water, 'Groundwater Monitoring', 1),
