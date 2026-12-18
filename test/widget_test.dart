@@ -791,7 +791,8 @@ void main() {
     // Open More -> Settings -> toggle Demonstration Mode fallback
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.ensureVisible(find.text('Settings'));
+await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
     expect(find.text('Demonstration Mode (Fallback)'), findsOneWidget);
