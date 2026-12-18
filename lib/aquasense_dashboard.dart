@@ -13,14 +13,14 @@ import 'models/rainfall_observed_model.dart';
 import 'widgets/pdf_report_screen.dart';
 import 'widgets/what_if_screen.dart';
 import 'widgets/scarcity_screen.dart';
+import 'device/annual.dart';
 import 'models/water_history_model.dart';
 import 'repositories/groundwater_repository.dart';
 import 'screens/create_account_screen.dart';
 import 'screens/sign_in_screen.dart';
 import 'services/auth_service.dart';
 import 'services/conservation_advisor.dart';
-import 'services/groundwater_api_service.dart';
-import 'widgets/rainfall_outlook.dart';
+import 'device/forecast.dart';
 import 'widgets/regional_assessment_screen.dart';
 import 'widgets/aquasense_district_map.dart';
 
@@ -431,7 +431,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
 
   String _formatV1PredictionError(Object error) {
     if (error is TimeoutException) {
-      return 'Prediction request timed out. Please verify the backend is reachable and try again.';
+      return 'Prediction timed out. Try again.';
     }
     final raw = error.toString().replaceFirst('Exception: ', '').trim();
     if (raw.isEmpty) {
@@ -474,7 +474,7 @@ class _DashboardState extends State<AquaSenseDashboard> {
     });
 
     try {
-      final predictedLevel = await GroundwaterApiService.predict(
+      final predictedLevel = await DeviceGroundwater.predict(
         district: district.name,
         month: month,
         season: season,
@@ -1780,11 +1780,11 @@ class _DashboardState extends State<AquaSenseDashboard> {
       Row(
         children: [
           Expanded(child: _title('Groundwater Level Forecast')),
-          _badge('AI Model Estimate — V1', color: _sea),
+          _badge('V2 + V1', color: _sea),
         ],
       ),
       _text(
-        'Enter the most recent observed groundwater depth and observation gap to estimate groundwater level (m bgl).',
+        'View the district outlook or enter a recent reading for a manual estimate.',
         13,
         _muted,
       ),
@@ -1810,6 +1810,12 @@ class _DashboardState extends State<AquaSenseDashboard> {
           ],
         ),
       ),
+      if (_selectedDistrict != null && !_repository.isDemoMode)
+        AnnualOutlook(
+          key: ValueKey(_selectedDistrict!.districtId),
+          district: _selectedDistrict!.name.trim(),
+        ),
+      const Text('V1 • Manual prediction'),
       Form(
         key: _v1FormKey,
         child: _stack([
@@ -2090,18 +2096,14 @@ class _DashboardState extends State<AquaSenseDashboard> {
         ],
         if (tab == 1 && _predictionSubTab == 0) ...[
           _buildV1PredictionCard(),
-          risk,
-          _projectedDepthCard(),
-          insight,
           chart(false),
           actions,
         ],
         if (tab == 1 && _predictionSubTab == 1 && _selectedDistrict != null)
-          RainfallOutlook(
+          DeviceRain(
             key: ValueKey(_selectedDistrict!.districtId),
-            district: _selectedDistrict!,
-            allDistricts: _districts,
-            onSelectDistrict: _selectDistrict,
+            id: _selectedDistrict!.districtId,
+            name: _selectedDistrict!.name,
           ),
       ],
     ];
